@@ -150,10 +150,25 @@ pub fn deps_dir_for(rlib: &Path) -> PathBuf {
     }
     let deps = parent.join("deps");
     if deps.is_dir() {
-        deps
-    } else {
-        parent.to_path_buf()
+        return deps;
     }
+    // T0r21：Loomy cargo shim 布局下 rlib 落在 `build/<crate>/<hash>/out/`，
+    // 其 `deps/` 在 profile 目录（上溯 3 级）里，而不是 out/ 的同级。
+    // 逐级上溯找最近的 deps/（找不到仍回退 parent，保持旧行为）。
+    let mut cur = parent;
+    for _ in 0..4 {
+        match cur.parent() {
+            Some(up) => {
+                let cand = up.join("deps");
+                if cand.is_dir() {
+                    return cand;
+                }
+                cur = up;
+            }
+            None => break,
+        }
+    }
+    parent.to_path_buf()
 }
 
 /// （rlib, `-L dependency=` 目录）—— 自检链与 LINK RECIPE 共用的唯一取数口。
@@ -181,11 +196,20 @@ pub fn verify_builtins_link() -> Option<(PathBuf, PathBuf)> {
 }
 
 fn probe_builtins_link() -> Option<(PathBuf, PathBuf)> {
-    // 候选 = 隔离车道 + 当前车道 profile 目录下的**全部** liblz_builtins-*.rlib
+    // 候选 = 显式环境覆盖 + 隔离车道 + 当前车道 profile 目录下的全部 lz_builtins rlib
     // （M5 BUG-513 修正：此前只取 mtime 最新的一个——共享 target/debug 里
     // 常同时存在异版本工具链的 rlib，mtime 最新的恰是不可用的）。
     // 逐一用同款 rustc 做 metadata 探针，取第一个兼容的。
     let mut candidates: Vec<PathBuf> = Vec::new();
+    // T0r21：`LZ_BUILTINS_RLIB` 是 builtins_rlib_path() 文档承诺的最高优先级覆盖，
+    // 但旧 probe 只扫目录、从不读该变量 —— env 明确指向一份与当前 rustc 同源的 rlib
+    // 时仍报「未找到兼容 rlib」。显式覆盖必须排第一。
+    if let Some(p) = std::env::var_os("LZ_BUILTINS_RLIB") {
+        let p = PathBuf::from(p);
+        if p.is_file() {
+            candidates.push(p);
+        }
+    }
     let lane = crate_root().join("target").join("lane-bootstrap").join("debug");
     collect_rlibs(&lane, &mut candidates);
     collect_rlibs(&lane_profile_dir(), &mut candidates);
@@ -193,7 +217,16 @@ fn probe_builtins_link() -> Option<(PathBuf, PathBuf)> {
     if fallback != lane_profile_dir() {
         collect_rlibs(&fallback, &mut candidates);
     }
-    candidates.dedup();
+    // 保序去重（`Vec::dedup` 只去相邻重复，且这里要保住 env 覆盖的第一优先级）
+    let mut seen: Vec<PathBuf> = Vec::with_capacity(candidates.len());
+    candidates.retain(|p| {
+        if seen.iter().any(|s| s == p) {
+            false
+        } else {
+            seen.push(p.clone());
+            true
+        }
+    });
     if candidates.is_empty() {
         return None;
     }
@@ -226,7 +259,12 @@ fn probe_builtins_link() -> Option<(PathBuf, PathBuf)> {
     None
 }
 
-/// 收集目录下所有 liblz_builtins-*.rlib（含 deps/ 子目录）
+/// 收集目录下所有 lz_builtins rlib（含 deps/ 子目录）。
+///
+/// T0r21：除 `liblz_builtins-<hash>.rlib` 外，也必须收**无哈希的 profile 根 rlib**
+/// `liblz_builtins.rlib`。该形态是 `probe_rlib()`/`builtins_rlib_path()` 的一等候选
+/// （单 crate `cargo build -p lz_builtins` 直接产物），而 Loomy cargo shim 布局下
+/// deps/ 可能整个缺席、只剩这一份 —— 旧实现只认哈希名前缀，候选集恒空。
 fn collect_rlibs(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return;
@@ -236,7 +274,8 @@ fn collect_rlibs(dir: &Path, out: &mut Vec<PathBuf>) {
         if p.is_dir() {
             collect_rlibs(&p, out);
         } else if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
-            if name.starts_with("liblz_builtins-") && name.ends_with(".rlib") {
+            let hashed = name.starts_with("liblz_builtins-") && name.ends_with(".rlib");
+            if hashed || name == "liblz_builtins.rlib" {
                 out.push(p);
             }
         }

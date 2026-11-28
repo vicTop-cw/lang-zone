@@ -117,3 +117,11 @@
 - **新入账 5 条 bug**（全为既有缺口，供后续轮次）：BUG-522（assert_eq! 混合数值不提升，两侧同形态）、BUG-523（native 无注解形参推断为 `()`，iter-16 ddce839 引入）、BUG-524（rs-lz 返回闭包类型 `fn` vs `Arc<dyn Fn>`）、BUG-525（rs-lz 运算符重载 `&Money` vs `Money`）、BUG-526（DEMO/01_basics rs-lz 端到端未覆盖基线，系统性缺口汇总）。
 - **在册遗留（T0r20 后续）**：rs-lz 路径的基础容器（lists/索引 cast）、字符码点（G5）、返回闭包、运算符重载、DEMO 全量 rs-lz 门禁 —— 均已在 BUG-522~526 记账，建议后续轮次逐族收敛并把 DEMO/01_basics 纳入 rs-lz 回归门禁。
 - ⚠ 前提检查脚本盲区仍旧（源文件 mtime 判据漏并发构建）；本轮因 temp/cy_s4 探针目录写入而一度接近「按本意跳过」，实地核验（无 cargo/rustc 存活、源码未动）后判定 CONTINUE（并发窗口已结束）。
+
+## 2026-11-28 R1（T0r21，10 轮连续自驱第 1 轮）：自举链 rlib 候选解析
+- 前提检查：工作树干净、无并发 cargo/rustc；基线 build OK / lib 486-0。
+- 判断：rs-lz 全链死锁不是“语言缺陷”，而是 `probe_builtins_link()` 候选解析的三处盲区（env 未读 / 无哈希根 rlib 未收 / shim build 目录 deps 未上溯）。先修环境通路再谈语言收敛——否则后面 9 轮全在断路上做“假验证”。
+- 手法：先最小复现（真跑 --emit=rs-lz 拿原始报错）→ 分三步求证（候选集空？env 被忽略？deps 定位错？）→ 三处一起改 → 真链路验证。
+- 血泪（自己的工具坑）：PowerShell `$args += ...` 写在 `ForEach-Object` 管道块里改的是块内自动变量，外层数组根本没变 ⇒ 我一度以为“rustc 连合法 rlib 都加载不了”，白绕两小时。教训：拼 rustc 参数用 `foreach` 语句块，别用管道块；且凡“环境说不行”先打印真实命令行核对。
+- 结果：combined.lz --emit=rs-lz exit 0（9332B）；rs_lz_families 18/18（修前 0/18）；新锁 bootstrap_rlib_override 1/1；lib 486/0。账本 BUG-527。
+- 环境态提醒：rust-toolchain.toml 钉 gnu 但本机只有 msvc，本轮全程 RUSTUP_TOOLCHAIN/LZ_RUSTC 覆盖，未动钉版文件（属人工决策面）。

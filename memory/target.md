@@ -5,6 +5,19 @@
 
 ---
 
+## 2026-11-28 探索轮 R1（10 轮连续自驱 · 轮 1）：自举链 rlib 候选解析收口（T0r21 / BUG-527）
+
+- 任务库：独立隔离 `lang-zone/.fist-explore-20261128`（ns `lz-explore28`，T0 → T0.1~T0.3）；执行人 loomy，验收 loomy-verify。
+- 前提检查：工作树干净（仅 1 个未跟踪 `.trae-html-share-packages/`），无并发 cargo/rustc 存活；基线 `cargo build --bin lang-zone` OK、`cargo test --lib` **486/0**。
+- 缺口判定：`--emit=rs-lz` 全链死锁（`probe_builtins_link` 三处盲区：`LZ_BUILTINS_RLIB` 未读 / 无哈希根 rlib 未收 / shim 布局 `build/<crate>/<hash>/out` 的 deps 未上溯）⇒ `tests/rs_lz_families.rs` **0/18** 全红。
+- 落地：`src/frontend/bootstrap_emit.rs` 三处修复（probe 候选含 env 覆盖并保序去重；collect_rlibs 收 `liblz_builtins.rlib`；deps_dir_for 上溯找 deps）+ `tests/bootstrap_rlib_override.rs` 回归锁（真跑 emit，无 rlib 环境自动 skip）。
+- 验证：`DEMO/01_basics/combined.lz --emit=rs-lz` → exit 0、产物 9332B Rust 源；`rs_lz_families` **18/18**；新锁 1/1；`lib` 486/0。
+- 环境注记：`rust-toolchain.toml` 钉 `stable-x86_64-pc-windows-gnu` 但本机只装 msvc ⇒ 全程 `RUSTUP_TOOLCHAIN=stable-x86_64-pc-windows-msvc` + `LZ_RUSTC` 显式覆盖（**未改钉版文件**，属人工决策面）；shim 布局须先 `scripts/prepare_lane_deps.ps1 -Profile <lane>\debug` 合成扁平 `deps/`。
+- 下一步（轮 2 候选）：DEMO/01_basics 全量 rs-lz 基线测量 → 按族收敛 BUG-526/522/524/525。
+
+---
+
+
 ## 2026-11-25 迭代-22:00（定时任务探索轮）：T0r20 收口 rs-lz 缺口②③
 
 - 起点：HEAD=92a7f29（iter-16:00 全绿基线）。前提检查：项目源文件最新改动距启动 975 分钟（≥5），CONTINUE_PROCEED；git pull 本地=origin/master。工作树有 1 个在途改动 `src/ir/codegen_cython.rs`（Option 垫片下沉）。
