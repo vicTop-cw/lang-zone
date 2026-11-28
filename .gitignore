@@ -1,4 +1,4 @@
-/target
+﻿/target
 *.exe
 *.pdb
 
@@ -215,6 +215,7 @@ TEMP/
 .fist-night/
 .fist-mbt/
 .fist-explore-cron/
+.fist-explore-*/
 backup/
 build_out*.txt
 build_err*.txt
