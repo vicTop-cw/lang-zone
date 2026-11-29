@@ -1305,6 +1305,17 @@ def gen_str_char_code(e: Expr, fn_raises: MaybeIrType, user_fns: List[str], tbm:
                 "{let __cs: Vec<char> = (".to_string() + gen_expr(b, fn_raises, user_fns, tbm, vem) + ").chars().collect(); let __i = ((".to_string() + gen_expr(k, fn_raises, user_fns, tbm, vem) + ") as usize); __cs[__i] as i64}".to_string()
         case _ => "(".to_string() + gen_expr(e, fn_raises, user_fns, tbm, vem) + ").parse::<i64>().unwrap()".to_string()
 
+// T0r24（BUG-529）：`for e in []`（空列表字面量作迭代器）—— 原生发
+// `(Vec::<i64>::new()).into_iter()`；直接发 `Vec::new()` 会 E0282（T 无法推断）。
+def empty_list_iter_adj(e: Expr, rendered: String) -> String =
+    match e:
+        case Expr.ListLit(items: xs, ty: t) =>
+            if xs.len() == 0:
+                "(Vec::<i64>::new()).into_iter()".to_string()
+            else:
+                rendered
+        case _ => rendered
+
 def is_index_get_expr(e: Expr) -> bool =
     match e:
         case Expr.IndexGet(base: b, key: k, ty: t) => true
@@ -2446,6 +2457,21 @@ def gen_pack_call(n: str, a: List[Expr], pk: str, fn_raises: MaybeIrType, user_f
     let vi = pack_idx(pk)
     let ts = pack_types(pk)
     let kind = pack_kind(pk)
+    if kind == "H":
+        // T0r24（BUG-530）：齐次变参 `..: T` —— 原生发 `f(&[a, b, c])`
+        //（decl_gen.rs 的同质变参走切片）。参数侧 `&[T]`，调用侧直接切片字面量。
+        let mut items: String = "".to_string()
+        let mut hj = 0
+        while hj < a.len():
+            if hj > 0:
+                items = items + ", ".to_string()
+            items = items + gen_expr(a[hj].clone(), fn_raises, user_fns, tbm, vem)
+            hj = hj + 1
+        n + "(&[".to_string() + items + "])".to_string()
+    else:
+        gen_pack_call_tuple(n, a, vi, ts, kind, fn_raises, user_fns, tbm, vem)
+
+def gen_pack_call_tuple(n: str, a: List[Expr], vi: int, ts: List[str], kind: str, fn_raises: MaybeIrType, user_fns: List[str], tbm: List[(str, List[(str, bool)])], vem: List[(str, List[(str, List[str])])]) -> String =
     let mut head: String = "".to_string()
     let mut hi = 0
     while hi < vi and hi < a.len():
@@ -2857,7 +2883,12 @@ def gen_stmt(s: Stmt, is_tail: bool, is_main: bool, auto_mut: String, fn_raises:
         case Stmt.Pass => "();  // pass".to_string()
         case Stmt.For(var: v, iter: it, guard_e: g, body: b, else_body: eb) =>
             // T0r48：迭代器表达式是值位置。
-            "for ".to_string() + v + " in ".to_string() + gen_expr_d(it, fn_raises, user_fns, tbm, vem, decl.clone()) + " ".to_string() + gen_block(b, fn_raises, user_fns, tbm, vem, decl.clone())
+            // T0r24（BUG-529）：`for c in <str>` 必须走 `.chars()` —— Rust 的 String/str
+            // 不是 Iterator，裸发即 E0277（`String` is not an iterator）。原生在
+            // gen_comp_macro/for 同口径补 `.chars()`（见本文件 gen_comp_macro 的 iter_m）。
+            let for_iter = gen_expr_d(it, fn_raises, user_fns, tbm, vem, decl.clone())
+            let for_iter_s = if is_string_irtype(expr_ty(it)): for_iter + ".chars()".to_string() else: empty_list_iter_adj(it, for_iter)
+            "for ".to_string() + v + " in ".to_string() + for_iter_s + " ".to_string() + gen_block(b, fn_raises, user_fns, tbm, vem, decl.clone())
         case Stmt.Match(scrutinee: s, arms: as_) =>
             // BUG-420：值位置（函数尾/块尾）的 match 直出，各分支体经 gen_value_block
             // 产出值；语句位置用 `let _ = match …;` 丢弃值（否则「非 () 类型的表达式
@@ -3832,7 +3863,13 @@ def default_shadow_lines(ps: List<(str, IrType, bool, bool, bool, bool, Expr)>, 
 def pack_param_type(t: IrType, pk: str) -> String =
     let ts = pack_types(pk)
     let kind = pack_kind(pk)
-    if kind == "T" and ts.len() == 0:
+    if kind == "H":
+        // T0r24（BUG-530）：齐次变参 `..: T` → `&[T]`（对齐原生）。
+        let mut hn: String = "i64".to_string()
+        if ts.len() > 0:
+            hn = ts[0].clone()
+        "&[".to_string() + hn + "]".to_string()
+    elif kind == "T" and ts.len() == 0:
         let mut g_nm: String = "i64".to_string()
         match t:
             case IrType.Tuple(elems: es) =>
@@ -4339,12 +4376,15 @@ def pack_lookup(user_fns: List[str], fn_name: str) -> String =
     let mut found: String = "".to_string()
     let vp = "@packV:".to_string() + fn_name + "#".to_string()
     let tp = "@packT:".to_string() + fn_name + "#".to_string()
+    let hp = "@packH:".to_string() + fn_name + "#".to_string()
     for idx in 0..user_fns.len():
         let e = user_fns[idx].clone()
         if str_starts(e, vp):
             found = "V#".to_string() + str_after(e, vp)
         elif str_starts(e, tp):
             found = "T#".to_string() + str_after(e, tp)
+        elif str_starts(e, hp):
+            found = "H#".to_string() + str_after(e, hp)
     found
 
 // "V#2=i64;String" → "V"（无编码时返回 ""）
@@ -4871,7 +4911,8 @@ def module_prelude_entries(m: IrModule, user_fns: List[str]) -> List[str] =
                                 else:
                                     // 定长前缀形态：尾部 `..` 收集为 Vec<Box<dyn Any>>
                                     out.push("@packV:".to_string() + n.clone() + "#".to_string() + bars(pi) + "=".to_string() + str_join_semi(es))
-                            case _ => ()
+                            case _ =>
+                                out.push("@packH:".to_string() + n.clone() + "#".to_string() + bars(pi) + "=".to_string() + rust_type(p.1))
                 // 缺口③（iter-22:00）：默认参数计数表。格式 `@dfc:<fn>#<total>#<defcount>`。
                 // 仅当有默认参数（defcount>0）且**非变参**时登记，供 gen_call 在调用点补
                 // `Some()/None`（对齐原生 expr_gen.rs:1486-1510 的 fn_param_info）。

@@ -5,6 +5,16 @@
 
 ---
 
+## 2026-11-29 探索轮 R4（10 轮连续自驱 · 轮 4）：F2 迭代形态 + 齐次变参（T0r24 / BUG-529 / BUG-530）
+
+- 目标：R2 分族报告 F2 族（`String`/`i64` is not an iterator，3 例）。
+- 落地 1（BUG-529）：`Stmt.For` 迭代器按类型补 `.chars()`（str）与 `(Vec::<i64>::new()).into_iter()`（空列表字面量）；combined/loops 转绿。
+- 落地 2（BUG-530）：齐次变参 `..: T` 新增 `@packH` 编码 —— 形参 `&[T]`、调用点 `f(&[..])`，与原生 `decl_gen.rs` 同口径；functions_advanced 的 `sum_all/first_of` 形态正确，剩余唯一错误转为 BUG-524（返回闭包，属 F3）。
+- 血泪：把 `case _ => ()` 当 oldString 改时命中了 `gs_pack_filtered` 里的另一处同名分支（diff 显示 4 行注释塞错位），回退又少 4 空格 → 生成器自身 parse error。**新纪律：改 .lz 生成器后第一步跑 `lang-zone <lib>.lz` 直接解析**。
+- 读数：lib 486/0；rs_lz_families 18/18（For/packH 改动零回归）。
+- 下一步：R5 打 F4（trait 项缺失 2 例：traits / polish_13_traits）。
+
+
 ## 2026-11-29 探索轮 R3（10 轮连续自驱 · 轮 3）：G5 字符索引数值语境（T0r23 / BUG-528）
 
 - 目标：R2 分族报告的 F1 族（4 例，`can't compare String with i64`）。
