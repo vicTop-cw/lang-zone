@@ -3948,7 +3948,8 @@ commit：3f8512e（重映射自 未记）
 - fix: ① `module_prelude_entries` 的 `args` 形参 match 增加 `case _ =>` → 登记新编码 `@packH:<fn>#<idx>=<T>`；② `pack_lookup` 识别 `@packH:` → kind `H`；③ `pack_param_type` 对 `H` 发 `&[T]`；④ `gen_pack_call` 对 `H` 发 `f(&[a, b, c])`（原元组打包逻辑抽成 `gen_pack_call_tuple`，V/T 路径零改动）。
 - verify: functions_advanced 产物 `pub fn sum_all(args: &[i64]) -> i64` / `first_of(mut args: &[i64])`，调用点 `sum_all(&[])`/`sum_all(&[1i64, 2i64, 3i64])` 形态正确；该文件剩余唯一错误转为 **BUG-524**（返回闭包 `fn` vs `Arc<dyn Fn>`，F3 族）。
 - 过程记录（教训）: 首次插入时 `case _ =>` 的 oldString 命中到 `gs_pack_filtered` 的另一处同名分支，把 4 行注释+if 塞错位置，且回退时缩进少打 4 空格 ⇒ 生成器自身 `Parse error: Unexpected token in expression: Case`。**改 .lz 生成器后必须先用 `lang-zone <lib>.lz` 直接解析一遍拿语法错**，再谈 rustc 层判据。
-- reported_by: 小拳（2026-11-29 探索轮 T0r24）
+- reported_by: 小拳（2026-11-29 探索轮 T0r24）
+
 
 ## BUG-531 [2026-11-29T05:10:00Z] [high] FIXED
 - summary: rs-lz 的 fn / impl 泛型签名只发 `<T>`，不补缺省约束 ⇒ 函数体里对泛型值 `clone()` 报 E0599（`no method named clone found for type parameter T`）。DEMO/01_basics/polish_12_generics 命中 2 处（`first<T>` 的 `xs[0].clone()`、`wrap<T>` 的 `x.clone()`）。
@@ -3961,4 +3962,17 @@ commit：3f8512e（重映射自 未记）
 - summary: rs-lz 的 trait **默认方法**丢失方法体 —— trait 里带实现的 `def perimeter(self) -> int = ...` 被发成裸声明 `fn perimeter(&self) -> i64;`，实现方不补该方法即 E0046（`not all trait items implemented, missing: perimeter/doubled`）。DEMO/01_basics/traits、polish_13_traits 各 1 例。
 - detail: 根因在 IR 层：`src/ir/node.rs:501 TraitDef { methods: Vec<FnSig> }` 只带签名（FnSig 无 body），`convert_trait` 也不取 AST 方法体 ⇒ LZ 侧 `gen_trait_methods` 无从发射。原生 `gen_trait` 能发默认体（`temp/r5/native/traits.rs` 的 `fn perimeter(&self) -> i64 { self.area() * 2i64 }`），说明原生在别处保留了 body（需对齐其取数路径）。
 - 修法方向（未实施）：给 `TraitDef` 增 `defaults: Vec<(String, BlockIR)>`（或 `methods: Vec<(FnSig, Option<BlockIR>)>`），`convert_trait` 填 AST 方法体，`lz_codegen.rs` 的 schema 穿透与 `lz_codegen_lib.lz` 的 `Item.TraitDef` 模式同步扩位，`gen_trait_methods` 对有体方法发 `{ ... }`。属**IR schema 变更**，需连带改 lz_ir_lib.lz 与相关测试，建议单独一轮做。
-- reported_by: 小拳（2026-11-29 探索轮 T0r25）
+- reported_by: 小拳（2026-11-29 探索轮 T0r25）
+
+## BUG-532 [2026-11-29T07:00:00Z] [medium] OPEN -> FIXED
+- summary: rs-lz 的 trait **默认方法**丢体：`trait ShapeOps` 里的 `def perimeter(self) -> int = ...` 被发成裸声明 `fn perimeter(&self) -> i64;`，实现方不补该方法即 E0046（missing perimeter/doubled）。DEMO/01_basics/traits、polish_13_traits 各 1 例。
+- detail: IR **已带**默认体（`src/ir/node.rs FnSig.body: Option<Block>`，`convert_trait` 也做了 `convert_block_with_ctx`），缺的是 rs-lz 侧两跳：① `src/ir/lz_codegen.rs` 的 TraitDef 序列化只发 `(name, params, ret)` 三元组，把 body 丢了；② `src/ir/lz_codegen_lib.lz` 的 `gen_trait_methods` 恒发 `fn ...;`。IR display 路线（`--emit=ir-lz`）用另一分支的三元组，不受影响。
+- fix: ① lz_codegen.rs 在 `rs_codegen_mode` 分支另建 `methods_rs`（四元组，末位 `MaybeBlock.YesBlock(value: <block>)/NoBlock`）；② lz_codegen_lib.lz 的 `Item.TraitDef` 方法表类型升为四元组、`gen_trait_def`/`gen_trait_methods` 增加 `fn_raises/user_fns/tbm/vem` 穿透，默认体经新增 `gen_default_body`（BlockIR→gen_body 语句体）发 `fn name(..) -> T { 语句 }`。
+- 实施坑（两处，已修）: ① 首次替换把 `t.name, generics_s, supers, assoc_s, methods` 再replace 一次，产生 `methods_rs_rs`（E0425）；② 首版默认体直接 `gen_block`（带花括号的块表达式）⇒ 生成 `{\n self.area()*2i64;\n }    }`，E0308 expected i64 found ()；改用 `gen_body`（无花括号语句体）才对。
+- verify: traits / polish_13_traits `--emit=rs-lz` + rustc 类型检查 exit 0（修复前 E0046）；polish_12_generics / structs 抽查仍 0；门禁读数见 `temp/r6/gate_r6.log`（lib / rs_lz_families / lz_ir_bootstrap / dual_route_golden + DEMO 全量快档）。
+- reported_by: 小拳（2026-11-29 探索轮 T0r26）
+
+## BUG-533 [2026-11-29T08:30:00Z] [low] OPEN
+- summary: 	ests/dual_route_golden.rs 在本机 **4/4 全红**（IR 路线产物 rustc 编译失败——IR 回归，0.71s 内失败），经 stash 取证与 R6 改动无关（把 src/ir/lz_codegen.rs + lz_codegen_lib.lz 的 R6 改动 stash 后复跑，同样 4 red）⇒ 既有环境/基线问题。
+- detail: 属 IR 路线（--emit=ir 解析产物的自洽编译判据），与 rs-lz 路线独立。此前多轮门禁只跑 rs_lz_families/codegen_corner_fixes/embed 系，未覆盖本条，故本轮首次暴露。待定因：疑似该套件依赖 	arget/lane-bootstrap 或钉版 gnu 工具链（本机 gnu 未装）。
+- reported_by: 小拳（2026-11-29 探索轮 T0r26）

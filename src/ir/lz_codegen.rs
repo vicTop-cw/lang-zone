@@ -535,6 +535,20 @@ impl LzGen {
                     })
                     .collect();
                 let methods = self.list_ref("(str, List<IrType>, IrType)", methods_items);
+                // T0r26（BUG-532）：rs-lz 分支的方法表额外带**默认方法体**（MaybeBlock），
+                // 否则 trait 里的默认实现被发成裸声明 ⇒ 实现方漏写即 E0046。
+                let mut methods_rs_items: Vec<String> = Vec::new();
+                for m in t.methods.iter() {
+                    let params: Vec<String> = m.params.iter().map(|p| self.irtype(p)).collect();
+                    let params = self.list_ref("IrType", params);
+                    let ret = self.irtype(&m.ret);
+                    let body = match &m.body {
+                        Some(b) => format!("MaybeBlock.YesBlock(value: {})", self.block_ref(b)),
+                        None => "MaybeBlock.NoBlock".to_string(),
+                    };
+                    methods_rs_items.push(format!("(\"{}\", {}, {}, {})", m.name, params, ret, body));
+                }
+                let methods_rs = self.list_ref("(str, List<IrType>, IrType, MaybeBlock)", methods_rs_items);
                 if self.rs_codegen_mode {
                     // BUG-431：rs-lz 的 TraitDef 需携带泛型形参（含边界）与关联类型声明
                     // （`type Item` → Rust `type Item;`），否则生成的 trait 里关联类型
@@ -545,7 +559,7 @@ impl LzGen {
                     let assoc_s = self.list_ref("str", assoc_items);
                     format!(
                         "Item.TraitDef(name: \"{}\", generics: {}, supertraits: {}, assoc_types: {}, methods: {})",
-                        t.name, generics_s, supers, assoc_s, methods
+                        t.name, generics_s, supers, assoc_s, methods_rs
                     )
                 } else {
                     format!(

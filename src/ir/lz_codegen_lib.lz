@@ -161,7 +161,7 @@ enum Item:
     Const(name: str, ty: IrType, value: Expr)
     StructDef(name: str, generics: List<(str, List<IrType>)>, fields: List<(str, IrType)>)
     EnumDef(name: str, generics: List<(str, List<IrType>)>, variants: List<(str, List<(str, IrType)>)>)
-    TraitDef(name: str, generics: List<(str, List<IrType>)>, supertraits: List<IrType>, assoc_types: List<str>, methods: List<(str, List<IrType>, IrType)>)
+    TraitDef(name: str, generics: List<(str, List<IrType>)>, supertraits: List<IrType>, assoc_types: List<str>, methods: List<(str, List<IrType>, IrType, MaybeBlock)>)
     DuckDef(name: str, method_count: int)
     UseStmt(path: List<str>, alias: MaybeStr, items: List<str>, is_from: bool)
     TypeAlias(name: str, ty: IrType)
@@ -3327,7 +3327,7 @@ def gen_trait_assoc_types(ats: List<str>) -> String =
     out
 
 // D2 缺口补齐：TraitDef 生成
-def gen_trait_def(name: str, generics: List<(str, List<IrType>)>, supertraits: List<IrType>, assoc_types: List<str>, methods: List<(str, List<IrType>, IrType)>) -> String =
+def gen_trait_def(name: str, generics: List<(str, List<IrType>)>, supertraits: List<IrType>, assoc_types: List<str>, methods: List<(str, List<IrType>, IrType, MaybeBlock)>, fn_raises: MaybeIrType, user_fns: List[str], tbm: List<(str, List<(str, bool)>)>, vem: List<(str, List<(str, List[str])>)>) -> String =
     let st_str = if supertraits.len() == 0:
         "".to_string()
     else:
@@ -3338,7 +3338,7 @@ def gen_trait_def(name: str, generics: List<(str, List<IrType>)>, supertraits: L
                 st_parts = st_parts + " + ".to_string()
             st_parts = st_parts + rust_type(st)
         ": ".to_string() + st_parts
-    "pub trait ".to_string() + name.to_string() + generic_sig_b(generics, []) + st_str + " {\n".to_string() + gen_trait_assoc_types(assoc_types) + gen_trait_methods(methods, assoc_types) + "\n}".to_string()
+    "pub trait ".to_string() + name.to_string() + generic_sig_b(generics, []) + st_str + " {\n".to_string() + gen_trait_assoc_types(assoc_types) + gen_trait_methods(methods, assoc_types, fn_raises, user_fns, tbm, vem) + "\n}".to_string()
 
 // self 标记类型（trait 形参表里可能保留一项 self 类型，渲染签名时须跳过）
 def is_self_irtype(t: IrType) -> bool =
@@ -3367,7 +3367,13 @@ def rust_type_assoc(t: IrType, ats: List<str>) -> String =
                 rust_type(t)
         case _ => rust_type(t)
 
-def gen_trait_methods(methods: List<(str, List<IrType>, IrType)>, assoc_types: List<str>) -> String =
+// T0r26（BUG-532）：trait 默认方法体的渲染（BlockIR → 函数体语句，不带花括号）。
+def gen_default_body(tb: BlockIR, fn_raises: MaybeIrType, user_fns: List[str], tbm: List<(str, List<(str, bool)>)>, vem: List<(str, List<(str, List[str])>)>) -> String =
+    match tb:
+        case BlockIR.Block(stmts: ss, ty: _) =>
+            gen_body(ss, false, auto_mut_names(ss), fn_raises, user_fns, tbm, vem, "".to_string())
+
+def gen_trait_methods(methods: List<(str, List<IrType>, IrType, MaybeBlock)>, assoc_types: List<str>, fn_raises: MaybeIrType, user_fns: List[str], tbm: List<(str, List<(str, bool)>)>, vem: List<(str, List<(str, List[str])>)>) -> String =
     let mut out: String = "".to_string()
     for idx in 0..methods.len():
         let m = methods[idx].clone()
@@ -3384,7 +3390,12 @@ def gen_trait_methods(methods: List<(str, List<IrType>, IrType)>, assoc_types: L
             if not is_self_irtype(pt):
                 params = params + ", _p".to_string() + pn.to_string() + ": ".to_string() + rust_type_assoc(pt, assoc_types)
                 pn = pn + 1
-        out = out + "    fn ".to_string() + m.0.to_string() + "(".to_string() + params + ") -> ".to_string() + rust_type_assoc(m.2, assoc_types) + ";\n".to_string()
+        let sig_s = "    fn ".to_string() + m.0.to_string() + "(".to_string() + params + ") -> ".to_string() + rust_type_assoc(m.2, assoc_types)
+        match m.3:
+            case MaybeBlock.YesBlock(value: tb) =>
+                out = out + sig_s + " {\n".to_string() + gen_default_body(tb, fn_raises, user_fns, tbm, vem) + "    }\n".to_string()
+            case MaybeBlock.NoBlock =>
+                out = out + sig_s + ";\n".to_string()
     out
 
 // BUG-431：where 约束的 type_param 可能是关联类型路径（`I::Item`，含点号），Rust 里
@@ -3741,7 +3752,7 @@ def gen_item(i: Item, user_fns: List[str], tbm: List[(str, List[(str, bool)])], 
         case Item.Const(name: n, ty: t, value: v) =>
             gen_const_item(n, t, v, user_fns, tbm, vem)
         case Item.TraitDef(name: n, generics: gs, supertraits: sts, assoc_types: ats, methods: ms) =>
-            gen_trait_def(n, gs, sts, ats, ms)
+            gen_trait_def(n, gs, sts, ats, ms, MaybeIrType.NoTy, user_fns, tbm, vem)
         case Item.Impl(trait_: tr, for_type: ft, generics: gs, where_clause: wc, assoc_type_bindings: atb, method_names: mns) =>
             gen_impl_def(tr, ft, gs, wc, atb, mns, user_fns, tbm, vem)
         case Item.UseStmt(path: pth, alias: al, items: its, is_from: fr) =>

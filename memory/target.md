@@ -5,6 +5,16 @@
 
 ---
 
+## 2026-11-29 探索轮 R6（10 轮连续自驱 · 轮 6）：trait 默认方法体打通（T0r26 / BUG-532）
+
+- 目标：F4 族（trait 项缺失 2 例）。
+- 诊断更正：IR **本来就带默认体**（`FnSig.body: Option<Block>`，`convert_trait` 也做了转换），缺的是 rs-lz 两跳 —— 序列化丢 body + LZ 侧恒发 `;`。原 R5 记的「schema 缺口」按实测修正为「序列化/发射缺口」，无需改 IR 结构。
+- 落地：`lz_codegen.rs` rs 分支另建四元组方法表（末位 `MaybeBlock`）；`lz_codegen_lib.lz` 的类型/`gen_trait_def`/`gen_trait_methods` 同步扩位并新增 `gen_default_body`（BlockIR→gen_body 语句体）。
+- 两处实施坑：`methods_rs` 被二次 replace 成 `methods_rs_rs`（E0425）；默认体首版用 `gen_block` 发了**块表达式**（尾分号）→ E0308 expected i64 found ()，改 `gen_body` 才对。
+- 读数：DEMO 快档 **OK 30→32 / RUSTC_FAIL 22**（fixed=traits, polish_13_traits，regressed=0）；lib 486/0；rs_lz_families 18/18；lz_ir_bootstrap 24/1（失败项 = BUG-480 既有锁）；dual_route_golden 0/4 —— **经 stash 取证为既有失败（与 R6 改动无关）**，已入账 BUG-533。
+- 下一步：R7 打 print/Display 魔法（identifiers）或 duck 约束（polish_16）。
+
+
 ## 2026-11-29 探索轮 R5（10 轮连续自驱 · 轮 5）：泛型缺省约束 + trait 默认方法诊断（T0r25 / BUG-531 / BUG-532）
 
 - 目标：F7 族的 `clone on type parameter T`（polish_12_generics）。
