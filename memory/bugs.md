@@ -3962,7 +3962,8 @@ commit：3f8512e（重映射自 未记）
 - summary: rs-lz 的 trait **默认方法**丢失方法体 —— trait 里带实现的 `def perimeter(self) -> int = ...` 被发成裸声明 `fn perimeter(&self) -> i64;`，实现方不补该方法即 E0046（`not all trait items implemented, missing: perimeter/doubled`）。DEMO/01_basics/traits、polish_13_traits 各 1 例。
 - detail: 根因在 IR 层：`src/ir/node.rs:501 TraitDef { methods: Vec<FnSig> }` 只带签名（FnSig 无 body），`convert_trait` 也不取 AST 方法体 ⇒ LZ 侧 `gen_trait_methods` 无从发射。原生 `gen_trait` 能发默认体（`temp/r5/native/traits.rs` 的 `fn perimeter(&self) -> i64 { self.area() * 2i64 }`），说明原生在别处保留了 body（需对齐其取数路径）。
 - 修法方向（未实施）：给 `TraitDef` 增 `defaults: Vec<(String, BlockIR)>`（或 `methods: Vec<(FnSig, Option<BlockIR>)>`），`convert_trait` 填 AST 方法体，`lz_codegen.rs` 的 schema 穿透与 `lz_codegen_lib.lz` 的 `Item.TraitDef` 模式同步扩位，`gen_trait_methods` 对有体方法发 `{ ... }`。属**IR schema 变更**，需连带改 lz_ir_lib.lz 与相关测试，建议单独一轮做。
-- reported_by: 小拳（2026-11-29 探索轮 T0r25）
+- reported_by: 小拳（2026-11-29 探索轮 T0r25）
+
 
 ## BUG-532 [2026-11-29T07:00:00Z] [medium] OPEN -> FIXED
 - summary: rs-lz 的 trait **默认方法**丢体：`trait ShapeOps` 里的 `def perimeter(self) -> int = ...` 被发成裸声明 `fn perimeter(&self) -> i64;`，实现方不补该方法即 E0046（missing perimeter/doubled）。DEMO/01_basics/traits、polish_13_traits 各 1 例。
@@ -3975,4 +3976,17 @@ commit：3f8512e（重映射自 未记）
 ## BUG-533 [2026-11-29T08:30:00Z] [low] OPEN
 - summary: 	ests/dual_route_golden.rs 在本机 **4/4 全红**（IR 路线产物 rustc 编译失败——IR 回归，0.71s 内失败），经 stash 取证与 R6 改动无关（把 src/ir/lz_codegen.rs + lz_codegen_lib.lz 的 R6 改动 stash 后复跑，同样 4 red）⇒ 既有环境/基线问题。
 - detail: 属 IR 路线（--emit=ir 解析产物的自洽编译判据），与 rs-lz 路线独立。此前多轮门禁只跑 rs_lz_families/codegen_corner_fixes/embed 系，未覆盖本条，故本轮首次暴露。待定因：疑似该套件依赖 	arget/lane-bootstrap 或钉版 gnu 工具链（本机 gnu 未装）。
-- reported_by: 小拳（2026-11-29 探索轮 T0r26）
+- reported_by: 小拳（2026-11-29 探索轮 T0r26）
+
+## BUG-534 [2026-11-29T10:00:00Z] [high] FIXED
+- summary: `str(x)` / `x as str` 的格式串选择错误 —— 旧实现只按「是否集合」区分（集合 `{:?}`、其余 `{}`），自定义 struct/enum 落在 `{}` ⇒ `MyStruct doesn't implement Display`（E0277，DEMO identifiers 的 `print(str(s1))`）。
+- detail: `gen_cast_call` 的 `str` 分支用 `is_collection_irtype` 判定，只覆盖 List/Dict/Set；`MyStruct` 不在其中 ⇒ 发 `format!("{}", s1)`。生成的自定义类型均 `#[derive(Debug, Clone, PartialEq)]`，只有 Debug 没有 Display，正确形态是 `{:?}`（与原生 expr_gen.rs 的 print_arg_is_display 口径同向）。
+- fix: `src/ir/lz_codegen_lib.lz` 新增 `is_display_scalar_irtype`（Int/F64/Bool/Str + 同名 Named 为真），`gen_cast_call` 的 str 分支与 `Expr.Cast` 的 `is_str_target` 分支改为「标量/字符串 → `{}`，其余 → `{:?}`」。
+- verify: identifiers 的 E0277 消失（该文件剩余唯一错误转为 BUG-535 的 `__add__`）；按 `str(` 用法筛出的 11 个 DEMO 逐个复测 —— 原 6 个 OK（combined/functions/polish_05_match/polish_13_traits/strings/structs）保持 OK、无新增失败；polish_06/polish_10/polish_11/polish_15/lists 的既有失败形态不变。
+- reported_by: 小拳（2026-11-29 探索轮 T0r27）
+
+## BUG-535 [2026-11-29T10:00:00Z] [medium] OPEN
+- summary: rs-lz **不发射魔法方法的运算符 trait impl**（`__add__`/`__sub__`/`__eq__` 等）—— 自定义类型的 `a + b` 渲染成 `a.__add__(b)`，但 impl 块里没有 `__add__` 方法 ⇒ E0599（identifiers 的 `MyStruct.__add__`）。
+- detail: 原生为每个魔法方法发 `impl std::ops::Add<X> for X { type Output = X; fn add(self, other: X) -> X { ... } }`（`temp/r5/native/identifiers.rs:49` 一带），rs-lz 的 `gen_impl_def` 只发固有 impl 且魔法方法被过滤。影响 DEMO：identifiers、polish_14_operators（`expected Money, found &Money` 同族）、polish_15_magic。
+- 修法方向：在 `gen_impl_def` 之后按魔法方法名补 `impl std::ops::*`（Add/Sub/Mul/Div/Rem + PartialEq/PartialOrd），或在固有 impl 里保留 `__add__` 并让 BinOp 发 `a.__add__(b)`；两条路都要处理 self 形态（`self` vs `&self`）与 `X` 的泛型实参。
+- reported_by: 小拳（2026-11-29 探索轮 T0r27）

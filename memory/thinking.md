@@ -162,3 +162,11 @@
 - 两处实施坑：`methods_rs` 被二次 replace 成 `methods_rs_rs`（E0425）；默认体首版用 `gen_block` 发了**块表达式**（尾分号）→ E0308 expected i64 found ()，改 `gen_body` 才对。
 - 读数：DEMO 快档 **OK 30→32 / RUSTC_FAIL 22**（fixed=traits, polish_13_traits，regressed=0）；lib 486/0；rs_lz_families 18/18；lz_ir_bootstrap 24/1（失败项 = BUG-480 既有锁）；dual_route_golden 0/4 —— **经 stash 取证为既有失败（与 R6 改动无关）**，已入账 BUG-533。
 - 下一步：R7 打 print/Display 魔法（identifiers）或 duck 约束（polish_16）。
+
+## 2026-11-29 R7（T0r27）（10 轮连续自驱 · 轮 7）：str() 格式选择（T0r27 / BUG-534 / BUG-535 OPEN）
+
+- 目标：F8 单点里的 `MyStruct doesn't implement Display`（identifiers）。
+- 落地（BUG-534）：新增 `is_display_scalar_irtype`，`str(x)` 与 `x as str` 两处改为「标量/字符串 → `{}`，其余 → `{:?}`」；identifiers 的 E0277 消失。
+- 新 OPEN（BUG-535）：identifiers 下一层阻塞是**魔法方法运算符 impl 缺失**（`a.__add__(b)` 找不到方法/impl），同族命中 polish_14_operators、polish_15_magic —— 属 rs-lz「魔法方法 → trait impl」整族缺口，值得单独一轮。
+- 验证口径：本轮起改用**受影响子集**（全量 54 条一轮 30 分钟太慢）——按 `str(` 用法筛 11 个 DEMO 逐个 typecheck，6 个原 OK 保持 OK、无新增失败；全量口径留到 R10 收口。
+- 下一步：R8 视预算做运算符魔法 impl（一次可能吃 3 个文件），否则转文档/门禁收口。

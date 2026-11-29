@@ -2572,10 +2572,10 @@ def is_cast_call(n: str, a: List<Expr>) -> bool =
 
 def gen_cast_call(n: str, a: List<Expr>, fn_raises: MaybeIrType, user_fns: List[str], tbm: List[(str, List[(str, bool)])], vem: List[(str, List[(str, List[str])])]) -> String =
     if n == "str":
-        if is_collection_irtype(expr_ty(a[0].clone())):
-            "format!(\"{:?}\", ".to_string() + gen_expr(a[0].clone(), fn_raises, user_fns, tbm, vem) + ")".to_string()
-        else:
+        if is_display_scalar_irtype(expr_ty(a[0].clone())):
             "format!(\"{}\", ".to_string() + gen_expr(a[0].clone(), fn_raises, user_fns, tbm, vem) + ")".to_string()
+        else:
+            "format!(\"{:?}\", ".to_string() + gen_expr(a[0].clone(), fn_raises, user_fns, tbm, vem) + ")".to_string()
     elif n == "int":
         // G5：`int(s[i])` 的字符串单字符下标 → 码点（原生 expr_gen.rs:5676-5683 的
         // `as i64` 分支）。旧实现一律走 str 源的 parse，对非数字字符运行期 panic。
@@ -2590,6 +2590,18 @@ def gen_cast_call(n: str, a: List<Expr>, fn_raises: MaybeIrType, user_fns: List[
             "(".to_string() + gen_expr(a[0].clone(), fn_raises, user_fns, tbm, vem) + ").parse::<f64>().unwrap()".to_string()
         else:
             "(".to_string() + gen_expr(a[0].clone(), fn_raises, user_fns, tbm, vem) + " as f64)".to_string()
+
+// T0r27（BUG-534）：`str(x)` / `x as str` 的格式选择——标量与字符串走 Display `{}`，
+// 其余（struct/enum/容器/元组）走 Debug `{:?}`（生成类型均 derive Debug）。
+def is_display_scalar_irtype(t: IrType) -> bool =
+    match t:
+        case IrType.Int => true
+        case IrType.F64 => true
+        case IrType.Bool => true
+        case IrType.Str => true
+        case IrType.Named(path: p, args: _) =>
+            p == "String" or p == "str" or p == "Int" or p == "Float" or p == "Bool" or p == "i64" or p == "f64"
+        case _ => false
 
 def is_collection_irtype(t: IrType) -> bool =
     match t:

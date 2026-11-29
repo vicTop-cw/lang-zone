@@ -5,6 +5,15 @@
 
 ---
 
+## 2026-11-29 探索轮 R7（10 轮连续自驱 · 轮 7）：str() 格式选择（T0r27 / BUG-534 / BUG-535 OPEN）
+
+- 目标：F8 单点里的 `MyStruct doesn't implement Display`（identifiers）。
+- 落地（BUG-534）：新增 `is_display_scalar_irtype`，`str(x)` 与 `x as str` 两处改为「标量/字符串 → `{}`，其余 → `{:?}`」；identifiers 的 E0277 消失。
+- 新 OPEN（BUG-535）：identifiers 下一层阻塞是**魔法方法运算符 impl 缺失**（`a.__add__(b)` 找不到方法/impl），同族命中 polish_14_operators、polish_15_magic —— 属 rs-lz「魔法方法 → trait impl」整族缺口，值得单独一轮。
+- 验证口径：本轮起改用**受影响子集**（全量 54 条一轮 30 分钟太慢）——按 `str(` 用法筛 11 个 DEMO 逐个 typecheck，6 个原 OK 保持 OK、无新增失败；全量口径留到 R10 收口。
+- 下一步：R8 视预算做运算符魔法 impl（一次可能吃 3 个文件），否则转文档/门禁收口。
+
+
 ## 2026-11-29 探索轮 R6（10 轮连续自驱 · 轮 6）：trait 默认方法体打通（T0r26 / BUG-532）
 
 - 目标：F4 族（trait 项缺失 2 例）。
