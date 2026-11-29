@@ -5,6 +5,17 @@
 
 ---
 
+## 2026-11-29 探索轮 R3（10 轮连续自驱 · 轮 3）：G5 字符索引数值语境（T0r23 / BUG-528）
+
+- 目标：R2 分族报告的 F1 族（4 例，`can't compare String with i64`）。
+- 定位：`s[i]` 在 rs-lz 恒发 `.to_string()`；原生按 `current_expected_ty`/返回类型判「字符串语境」，缺省发码点 `as i64`。
+- 关键教训（本轮最贵）：第一版「恒发码点」让 DEMO 快档 23→27 全达标，但 `rs_lz_families::g5_str_single_char_index_uses_char_table` 立刻转红——它钉的正是「`-> str` 尾表达式 `s[i]` 发 `.to_string()`」。**先拿门禁打脸，再改方案**，这是「DEMO 白名单」与「具名回归锁」两套尺子互相校验的价值。
+- 终版方案：缺省保持 `.to_string()`；新增 `is_cmp_op` + `gen_numeric_ctx_operand`，只在「比较/assert 与数值同侧」这一显式数值语境走 `gen_str_char_code`（码点）。
+- 读数：4 例 typecheck exit 0；DEMO 快档 **OK 23→27 / RUSTC_FAIL 31→27**（修复集恰为 4 例，**零回归**）；rs_lz_families **18/18**；lib 486/0；bootstrap 锁 1/1。
+- 工具增量：`div-tools/rslz_demo_baseline.py` 增 `--fast`（只 `--emit=metadata` 类型检查，54 条约 6 分钟）；收口轮仍跑全档（真链接+真运行）。
+- 下一步：R4 打 F2 族（`String`/`i64` is not an iterator，3 例：combined/loops/functions_advanced）。
+
+
 ## 2026-11-28 探索轮 R1（10 轮连续自驱 · 轮 1）：自举链 rlib 候选解析收口（T0r21 / BUG-527）
 
 - 任务库：独立隔离 `lang-zone/.fist-explore-20261128`（ns `lz-explore28`，T0 → T0.1~T0.3）；执行人 loomy，验收 loomy-verify。

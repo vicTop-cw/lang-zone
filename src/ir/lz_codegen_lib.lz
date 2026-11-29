@@ -1310,6 +1310,22 @@ def is_index_get_expr(e: Expr) -> bool =
         case Expr.IndexGet(base: b, key: k, ty: t) => true
         case _ => false
 
+// T0r23（BUG-528）：比较运算符判定。
+def is_cmp_op(o: String) -> bool =
+    o == "==" or o == "!=" or o == "<" or o == "<=" or o == ">" or o == ">="
+
+// T0r23（BUG-528）：**数值语境**下的字符串单字符索引 —— 取码点 `as i64`。
+//
+// 原生按 current_expected_ty/ret 判「字符串语境」，缺省即码点；rs-lz 无上下文，
+// `gen_expr_d` 的缺省落 `.to_string()`（保 G5 字符串语境锁）。两侧互补的补丁点就是
+// 「比较/断言与数值同侧」这一显式语境：`s[i] == 97`、`assert_eq!(s[i], 97)`。
+// `other` 是另一侧操作数，按 `is_numeric_or_any_irtype(expr_ty(other))` 判数值。
+def gen_numeric_ctx_operand(e: Expr, other: Expr, fn_raises: MaybeIrType, user_fns: List[str], tbm: List[(str, List[(str, bool)])], vem: List[(str, List[(str, List[str])])], decl: String) -> String =
+    if is_str_index_expr(e) and is_numeric_or_any_irtype(expr_ty(other)):
+        gen_str_char_code(e, fn_raises, user_fns, tbm, vem)
+    else:
+        gen_expr_d(e, fn_raises, user_fns, tbm, vem, decl)
+
 // T0r48：值位置块的作用域表穿透（T0r20 残留接全）。
 //
 // T0r20 给 `Stmt.Let` 加了「名字已在词法作用域内 + is_mut ⇒ 改发赋值」的判据，并把
@@ -1387,6 +1403,13 @@ def gen_expr_d(e: Expr, fn_raises: MaybeIrType, user_fns: List[str], tbm: List[(
                 // 原生 expr_gen.rs:5665-5682 发「先收集 chars 再按字符下标取」的块，
                 // 字符串语境取 `.to_string()`（i64 码点形态由 Cast 分支单独发）。
                 elif is_string_irtype(bty) and not is_range_key_expr(k):
+                    // G5：字符串单字符下标 `s[i]`。Rust 的 `str`/`String` 只实现 Range 索引，
+                    // `s[i]` 直接 E0277（the type `str` cannot be indexed by `usize`）。
+                    // 原生 expr_gen.rs:5657-5677 发「先收集 chars 再按字符下标取」的块：
+                    // 期望类型是 str/String 时取 `.to_string()`（缺省），否则取码点 `as i64`。
+                    // rs-lz 是上下文无关生成器 ⇒ 此处按**缺省（字符串）**发；
+                    // 「数值语境」（`s[i] == 97` / `assert_eq!(s[i], 97)`）由
+                    // gen_numeric_ctx_operand 单独发码点（T0r23，BUG-528）。
                     "{let __cs: Vec<char> = (".to_string() + idx_base + ").chars().collect(); let __i = ((".to_string() + gen_expr_d(k, fn_raises, user_fns, tbm, vem, decl.clone()) + ") as usize); __cs[__i].to_string()}".to_string()
                 else:
                     let idx_key = gen_index_key_expr(k, fn_raises, user_fns, tbm, vem)
@@ -1519,6 +1542,9 @@ def gen_expr_d(e: Expr, fn_raises: MaybeIrType, user_fns: List[str], tbm: List[(
                     "(".to_string() + mix_l + " as f64) ".to_string() + o.to_string() + " ".to_string() + mix_r
                 else:
                     mix_l + " ".to_string() + o.to_string() + " ".to_string() + mix_r
+            elif is_cmp_op(o) and (is_str_index_expr(l) or is_str_index_expr(r)):
+                // T0r23（BUG-528）：比较语境里的字符串单字符索引取码点，对齐原生缺省。
+                gen_numeric_ctx_operand(l, r, fn_raises, user_fns, tbm, vem, decl.clone()) + " ".to_string() + o.to_string() + " ".to_string() + gen_numeric_ctx_operand(r, l, fn_raises, user_fns, tbm, vem, decl.clone())
             else:
                 gen_expr_d(l, fn_raises, user_fns, tbm, vem, decl.clone()) + " ".to_string() + o.to_string() + " ".to_string() + gen_expr_d(r, fn_raises, user_fns, tbm, vem, decl.clone())
         case Expr.UnOp(op: o, operand: p, ty: t) => o.to_string() + gen_expr_d(p, fn_raises, user_fns, tbm, vem, decl.clone())
@@ -2391,6 +2417,11 @@ def gen_call(c: Expr, a: List<Expr>, t: IrType, fn_raises: MaybeIrType, user_fns
                     gen_comp_macro(n, a, fn_raises, user_fns, tbm, vem)
                 elif is_cast_call(n, a):
                     gen_cast_call(n, a, fn_raises, user_fns, tbm, vem)
+                elif (n == "assert_eq!" or n == "assert_ne!") and a.len() == 2 and (is_str_index_expr(a[0].clone()) or is_str_index_expr(a[1].clone())):
+                    // T0r23（BUG-528）：断言里的字符串单字符索引按**码点**发
+                    //（`assert_eq!(s[0], 97)` → `__cs[0] as i64 == 97i64`），
+                    // 与原生缺省分支一致；字符串语境（G5 锁）不受影响。
+                    n.to_string() + "(".to_string() + gen_numeric_ctx_operand(a[0].clone(), a[1].clone(), fn_raises, user_fns, tbm, vem, "".to_string()) + ", ".to_string() + gen_numeric_ctx_operand(a[1].clone(), a[0].clone(), fn_raises, user_fns, tbm, vem, "".to_string()) + ")".to_string()
                 else:
                     n.to_string() + "(".to_string() + call_args_list(a, fn_raises, user_fns, tbm, vem) + ")".to_string()
             else:

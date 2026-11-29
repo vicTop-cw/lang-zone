@@ -125,3 +125,13 @@
 - 血泪（自己的工具坑）：PowerShell `$args += ...` 写在 `ForEach-Object` 管道块里改的是块内自动变量，外层数组根本没变 ⇒ 我一度以为“rustc 连合法 rlib 都加载不了”，白绕两小时。教训：拼 rustc 参数用 `foreach` 语句块，别用管道块；且凡“环境说不行”先打印真实命令行核对。
 - 结果：combined.lz --emit=rs-lz exit 0（9332B）；rs_lz_families 18/18（修前 0/18）；新锁 bootstrap_rlib_override 1/1；lib 486/0。账本 BUG-527。
 - 环境态提醒：rust-toolchain.toml 钉 gnu 但本机只有 msvc，本轮全程 RUSTUP_TOOLCHAIN/LZ_RUSTC 覆盖，未动钉版文件（属人工决策面）。
+
+## 2026-11-29 R3（T0r23）（10 轮连续自驱 · 轮 3）：G5 字符索引数值语境（T0r23 / BUG-528）
+
+- 目标：R2 分族报告的 F1 族（4 例，`can't compare String with i64`）。
+- 定位：`s[i]` 在 rs-lz 恒发 `.to_string()`；原生按 `current_expected_ty`/返回类型判「字符串语境」，缺省发码点 `as i64`。
+- 关键教训（本轮最贵）：第一版「恒发码点」让 DEMO 快档 23→27 全达标，但 `rs_lz_families::g5_str_single_char_index_uses_char_table` 立刻转红——它钉的正是「`-> str` 尾表达式 `s[i]` 发 `.to_string()`」。**先拿门禁打脸，再改方案**，这是「DEMO 白名单」与「具名回归锁」两套尺子互相校验的价值。
+- 终版方案：缺省保持 `.to_string()`；新增 `is_cmp_op` + `gen_numeric_ctx_operand`，只在「比较/assert 与数值同侧」这一显式数值语境走 `gen_str_char_code`（码点）。
+- 读数：4 例 typecheck exit 0；DEMO 快档 **OK 23→27 / RUSTC_FAIL 31→27**（修复集恰为 4 例，**零回归**）；rs_lz_families **18/18**；lib 486/0；bootstrap 锁 1/1。
+- 工具增量：`div-tools/rslz_demo_baseline.py` 增 `--fast`（只 `--emit=metadata` 类型检查，54 条约 6 分钟）；收口轮仍跑全档（真链接+真运行）。
+- 下一步：R4 打 F2 族（`String`/`i64` is not an iterator，3 例：combined/loops/functions_advanced）。

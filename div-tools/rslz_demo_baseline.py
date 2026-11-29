@@ -47,7 +47,7 @@ def first_error_code(text: str) -> str:
 
 
 def run_one(bin_path: Path, src: Path, work: Path, rlib: Path, deps: Path, rustc: str,
-            mode: str = "rs-lz"):
+            mode: str = "rs-lz", fast: bool = False):
     rec = {"file": src.name, "category": "", "detail": ""}
     if mode == "native":
         # native 路径：`lang-zone <f>.lz` 在源文件旁产出 .rs（不打印源码）→ rustc → run。
@@ -80,6 +80,23 @@ def run_one(bin_path: Path, src: Path, work: Path, rlib: Path, deps: Path, rustc
         rec["detail"] = "无 .rs 产物"
         return rec
     exe = work / (src.stem + ".exe")
+    if fast:
+        # 快档：只做类型检查（--emit=metadata），不链接不运行。
+        # OK = TYPECHECK_OK，用于按族收敛时的快速判据；收口轮仍跑全档。
+        rmeta = work / (src.stem + ".rmeta")
+        build = subprocess.run(
+            [rustc, "--edition", "2021", "--emit=metadata", str(rs),
+             "--extern", f"lz_builtins={rlib}", "-L", f"dependency={deps}",
+             "-o", str(rmeta)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300,
+        )
+        if build.returncode != 0:
+            rec["category"] = "RUSTC_FAIL"
+            rec["detail"] = first_error_code(build.stderr)
+        else:
+            rec["category"] = "OK"
+            rec["detail"] = "typecheck-only"
+        return rec
     build = subprocess.run(
         [rustc, "--edition", "2021", str(rs),
          "--extern", f"lz_builtins={rlib}", "-L", f"dependency={deps}",
@@ -112,6 +129,7 @@ def main():
     ap.add_argument("--deps", default="")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--mode", choices=["rs-lz", "native"], default="rs-lz")
+    ap.add_argument("--fast", action="store_true")
     args = ap.parse_args()
 
     bin_path = find_bin()
@@ -133,7 +151,7 @@ def main():
     records = []
     for i, f in enumerate(files, 1):
         try:
-            rec = run_one(bin_path, f, work, rlib, deps, rustc, args.mode)
+            rec = run_one(bin_path, f, work, rlib, deps, rustc, args.mode, args.fast)
         except subprocess.TimeoutExpired:
             rec = {"file": f.name, "category": "EMIT_FAIL", "detail": "timeout"}
         records.append(rec)
