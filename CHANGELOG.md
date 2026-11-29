@@ -17,6 +17,15 @@ AIGC:
 
 ## [Unreleased]
 
+### rs-lz 自举路径 DEMO 基线收敛（2026-11-28~29，fist 探索轮 R1–R7）
+- **BUG-527 自举链 rlib 候选解析**（`src/frontend/bootstrap_emit.rs`）：`probe_builtins_link` 从不读 `LZ_BUILTINS_RLIB`、候选只认哈希名 rlib、`deps_dir_for` 不识别 shim 布局 ⇒ `--emit=rs-lz` 全链死锁。三处修复 + `tests/bootstrap_rlib_override.rs` 回归锁（修前 `rs_lz_families` 0/18，修后 18/18）。
+- **BUG-528 字符索引数值语境**：`s[i]` 在比较/`assert_eq!` 与数值同侧时发码点 `as i64`（其余维持 `.to_string()`，G5 锁不破）。
+- **BUG-529/530 迭代形态 + 齐次变参**：`for c in <str>` 补 `.chars()`、`for e in []` 发 `(Vec::<i64>::new()).into_iter()`；`def f(..: T)` 发 `args: &[T]` 与调用点 `f(&[...])`。
+- **BUG-531 泛型缺省约束**：fn/impl 无显式约束的泛型形参补 `Debug + std::clone::Clone`（struct/enum 定义不补，对齐原生三档）。
+- **BUG-532 trait 默认方法体**：`lz_codegen.rs` rs 分支方法表带 `MaybeBlock`，LZ 侧 `gen_default_body` 发语句体（修前 traits/polish_13_traits E0046）。
+- **BUG-534 str() 格式选择**：`str(x)` / `x as str` 对非标量走 `{:?}`（修前自定义 struct 撞 E0277）。
+- 读数：`DEMO/01_basics` rs-lz 类型检查 **23 → 32 / 54**；`rs_lz_families` 18/18、`lib` 486/0 全程零回归；新增 `scripts/rslz_demo_gate.ps1` + 白名单棘轮 `Reports/rslz-demo-allowlist.json`。
+
 ### 未标注高阶函数形参推断 + 浮点幂运算修复（2026-11-24，fist-agent lang-zone 定时轮 iter-16:00）
 - **BUG-1：未标注类型的高阶函数形参被推为 `i64`**（`src/ir/codegen/decl_gen.rs`）。`def apply_twice(f, x: int)` 里 `f` 无类型标注 → parser 落 `Type::Any` → `IrType::Any`，而 `rust_type(Any)` 恒回 `i64`，于是 `f` 被渲染成 `f: i64` —— 调用点传闭包 `E0308`、体内 `f(f(x))` `E0618`，**未标注高阶函数完全不可用**。修复：新增 `scan_any_param_call_shape`（扫描函数体对该形参的直接调用 `g(a1,a2)`，取 arity 与实参类型）→ 渲染 `impl Fn(A1,A2) -> R + 'static + Clone`；无调用点则退回 `()`，由上游 `check` 给出「请标注 `fn(...)`」明确提示，**不再静默产错误的 `i64`**。
 - **BUG-521：浮点幂运算 `f64 ** <exp>` 完全不可用**（`src/ir/codegen/expr_gen.rs` + `src/ir/lz_codegen_lib.lz`）。`**`（`BinOpKind::Pow`）两路实现都只认整数基数：原生对任意 lhs 发 `.pow(<exp> as u32)`，而 `f64` 没有 `pow(u32)` 方法（std 为 `powi(i32)`/`powf(f64)`）⇒ `2.0 ** 3.0` 产 `E0599`；rs-lz 更把 `**` 落 `else` 原样透传 ⇒ 连整数幂都产 `E0614/E0307`。修复：两路同步按**基数类型**分流 —— `f64` → `.powf(<exp>)`（指数保持 f64），整数 → `.pow(<exp>)`（指数转 u32）。

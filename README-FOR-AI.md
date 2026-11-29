@@ -58,6 +58,13 @@
 - 失败先查测试文件是否正确（是否过时/用错语法），修正后仍失败的才算编译器 bug，记录到 `issue/` 测试报告。
 - `lz_std/` 的 DEMO 测试**暂不处理**（2026-08-08 用户决策），避免混淆。
 
+### 六·一、rs-lz DEMO 门禁（白名单棘轮）
+
+- 跑法：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/rslz_demo_gate.ps1`（快档 = `--emit=rs-lz` + `rustc --emit=metadata` 类型检查，54 个 DEMO 约 6 分钟）。
+- 口径：与 `Reports/rslz-demo-allowlist.json` 比对；**白名单外的失败 = 回归**（退出码 1）；修好一批后用 `-Update` 收紧名单（只减不增）。
+- 环境：`RUSTUP_TOOLCHAIN=stable-x86_64-pc-windows-msvc`、`LZ_RUSTC=<rustc 绝对路径>`、`LZ_BUILTINS_RLIB=target/r1fresh/debug/liblz_builtins.rlib`，并先跑 `scripts/prepare_lane_deps.ps1 -Profile target/r1fresh/debug`（shim 布局合成 `deps/`）。
+- 参考读数：`Reports/rslz-demo-baseline-*.md`（逐轮）、`Reports/rs-lz-vs-native-demo-baseline-20261128.md`（双路径分族）。
+
 ## 七、版本与发布节奏（ΣLang 长期规则）
 
 - 每个小阶段 = 一次版本推进（`src/util/version.rs` VERSION_PATCH，v0.133 起）。

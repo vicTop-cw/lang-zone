@@ -170,3 +170,13 @@
 - 新 OPEN（BUG-535）：identifiers 下一层阻塞是**魔法方法运算符 impl 缺失**（`a.__add__(b)` 找不到方法/impl），同族命中 polish_14_operators、polish_15_magic —— 属 rs-lz「魔法方法 → trait impl」整族缺口，值得单独一轮。
 - 验证口径：本轮起改用**受影响子集**（全量 54 条一轮 30 分钟太慢）——按 `str(` 用法筛 11 个 DEMO 逐个 typecheck，6 个原 OK 保持 OK、无新增失败；全量口径留到 R10 收口。
 - 下一步：R8 视预算做运算符魔法 impl（一次可能吃 3 个文件），否则转文档/门禁收口。
+
+## 2026-11-29 R8（T0r28）（10 轮连续自驱 · 轮 8）：rs-lz DEMO 门禁落地（T0r28 基建轮）
+
+- 目标：把 R2 的「白名单棘轮」从报告口径变成**可执行门禁**，并把本轮 5 条修复（BUG-527/528/529/530/531/532/534）沉淀进 README / CHANGELOG。
+- 落地：
+  - `scripts/rslz_demo_gate.ps1`：跑 `div-tools/rslz_demo_baseline.py --fast` → 与 `Reports/rslz-demo-allowlist.json` 比对；白名单外失败 = 回归（退出码 1）；`-Update` 收紧名单（只减不增）。
+  - `Reports/rslz-demo-allowlist.json`：按 R6 读数播种 22 条。
+  - `README-FOR-AI.md` 新增「六·一、rs-lz DEMO 门禁」；`CHANGELOG.md` 的 Unreleased 段追加 R1–R7 七条修复与读数。
+- 门禁自身踩的坑（PS 5.1）：`ConvertFrom-Json` 对 JSON 数组返回**单个 Object[]**，外层再 `@()` 会变成「1 个元素的数组」⇒ 白名单恒为 1 条、所有失败误判为回归。修法：`$allow = @($parsed | ForEach-Object { [string]$_ })` 逐元素展开。
+- 下一步：R9 用门禁全量复核 + 抽样真编译运行；R10 收口交接。
