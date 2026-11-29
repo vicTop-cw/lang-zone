@@ -3455,6 +3455,23 @@ def generic_sig_b(gs: List<(str, List<IrType>)>, wc: List<(str, List<IrType>)>) 
         out + ">".to_string()
 
 // BUG-431：impl 关联类型绑定（§五 `type Item = T`）→ Rust `type Item = ...;`。
+def generic_sig_default(gs: List<(str, List<IrType>)>, wc: List<(str, List<IrType>)>) -> String =
+    if gs.len() == 0:
+        "".to_string()
+    else:
+        let mut out: String = "<".to_string()
+        for idx in 0..gs.len():
+            if idx > 0:
+                out = out + ", ".to_string()
+            let g = gs[idx].clone()
+            out = out + g.0.clone()
+            let bd = generic_bounds(g, wc)
+            if bd.len() > 0:
+                out = out + ": ".to_string() + bd
+            else:
+                out = out + ": Debug + std::clone::Clone".to_string()
+        out + ">".to_string()
+
 def gen_impl_assoc_bindings(atb: List<(str, IrType)>) -> String =
     let mut out: String = "".to_string()
     for idx in 0..atb.len():
@@ -3484,7 +3501,7 @@ def gen_impl_def(trait_: MaybeIrType, for_type: IrType, generics: List<(str, Lis
         atb_names.push(assoc_type_bindings[idx].0)
     for idx in 0..methods.len():
         body = body + gen_impl_method(methods[idx].clone(), force_ref, atb_names, user_fns, tbm, vem)
-    "impl ".to_string() + generic_sig_b(generics, where_clause) + trait_part + rust_type(for_type) + impl_where_clause(where_clause) + " {\n".to_string() + body + "}".to_string()
+    "impl ".to_string() + generic_sig_default(generics, where_clause) + trait_part + rust_type(for_type) + impl_where_clause(where_clause) + " {\n".to_string() + body + "}".to_string()
 
 // BUG-422：真实方法体（对齐原生 impl 块内的 `fn name(...) -> ret { body }`）。
 // 形参：self 渲染为 `&self` / `&mut self` / `self`（元组序 = name, ty, is_ref,
@@ -3707,7 +3724,7 @@ def gen_item(i: Item, user_fns: List[str], tbm: List[(str, List[(str, bool)])], 
                 let def_s = default_shadow_lines(ps, rs, user_fns, tbm, vem, auto_mut)
                 let pro_s = def_s + ("    let mut __gen_vec = Vec::new();\n".to_string() if is_gen else "".to_string())
                 let epi_s = "    return __gen_vec;\n".to_string() if is_gen else "".to_string()
-                let fndef = "pub fn ".to_string() + fn_name_s + generic_sig_b(gs_pack_filtered(gs, ps, pk), wc) + "(".to_string() + fn_param_list_pack(ps, auto_mut, pk) + ")".to_string() + ret_s + " {\n".to_string() + pro_s + body_s + epi_s + "}".to_string()
+                let fndef = "pub fn ".to_string() + fn_name_s + generic_sig_default(gs_pack_filtered(gs, ps, pk), wc) + "(".to_string() + fn_param_list_pack(ps, auto_mut, pk) + ")".to_string() + ret_s + " {\n".to_string() + pro_s + body_s + epi_s + "}".to_string()
 
                 if typed_main:
                     fndef + "\npub fn main() {\n    std::process::exit(__lz_main() as i32);\n}".to_string()

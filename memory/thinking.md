@@ -144,3 +144,12 @@
 - 血泪：把 `case _ => ()` 当 oldString 改时命中了 `gs_pack_filtered` 里的另一处同名分支（diff 显示 4 行注释塞错位），回退又少 4 空格 → 生成器自身 parse error。**新纪律：改 .lz 生成器后第一步跑 `lang-zone <lib>.lz` 直接解析**。
 - 读数：lib 486/0；rs_lz_families 18/18（For/packH 改动零回归）。
 - 下一步：R5 打 F4（trait 项缺失 2 例：traits / polish_13_traits）。
+
+## 2026-11-29 R5（T0r25）（10 轮连续自驱 · 轮 5）：泛型缺省约束 + trait 默认方法诊断（T0r25 / BUG-531 / BUG-532）
+
+- 目标：F7 族的 `clone on type parameter T`（polish_12_generics）。
+- 落地（BUG-531）：新增 `generic_sig_default` —— fn 与 impl 泛型对无显式约束的形参补 `Debug + std::clone::Clone`（对齐原生三档：struct/enum 定义不补、impl 补、fn 补）；polish_12 转绿，structs 抽查零回归。
+- 诊断（BUG-532 OPEN）：trait 默认方法丢体是 **IR schema 层缺口**（`TraitDef.methods: Vec<FnSig>` 无 body，`convert_trait` 不取 AST 体），不是 LZ 侧单点；已写清修法方向（增字段 + 三处 schema 同步），留给后续轮。
+- 门禁：lib 486/0；rs_lz_families 18/18（泛型签名是全函数面改动，这条锁是硬证据）。
+- 工具教训：`.lz` 源在仓库里存在 `List<...>` 与 `List[...]` 两种书写（锚点字符串须按实际字节取），批量替换前先 `repr()` 对字节。
+- 下一步：R6 视预算做 BUG-532 schema 变更或转其它小族（print struct 的 Display / duck 约束）。

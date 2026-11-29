@@ -5,6 +5,16 @@
 
 ---
 
+## 2026-11-29 探索轮 R5（10 轮连续自驱 · 轮 5）：泛型缺省约束 + trait 默认方法诊断（T0r25 / BUG-531 / BUG-532）
+
+- 目标：F7 族的 `clone on type parameter T`（polish_12_generics）。
+- 落地（BUG-531）：新增 `generic_sig_default` —— fn 与 impl 泛型对无显式约束的形参补 `Debug + std::clone::Clone`（对齐原生三档：struct/enum 定义不补、impl 补、fn 补）；polish_12 转绿，structs 抽查零回归。
+- 诊断（BUG-532 OPEN）：trait 默认方法丢体是 **IR schema 层缺口**（`TraitDef.methods: Vec<FnSig>` 无 body，`convert_trait` 不取 AST 体），不是 LZ 侧单点；已写清修法方向（增字段 + 三处 schema 同步），留给后续轮。
+- 门禁：lib 486/0；rs_lz_families 18/18（泛型签名是全函数面改动，这条锁是硬证据）。
+- 工具教训：`.lz` 源在仓库里存在 `List<...>` 与 `List[...]` 两种书写（锚点字符串须按实际字节取），批量替换前先 `repr()` 对字节。
+- 下一步：R6 视预算做 BUG-532 schema 变更或转其它小族（print struct 的 Display / duck 约束）。
+
+
 ## 2026-11-29 探索轮 R4（10 轮连续自驱 · 轮 4）：F2 迭代形态 + 齐次变参（T0r24 / BUG-529 / BUG-530）
 
 - 目标：R2 分族报告 F2 族（`String`/`i64` is not an iterator，3 例）。

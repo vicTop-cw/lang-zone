@@ -3932,7 +3932,8 @@ commit：3f8512e（重映射自 未记）
 - detail: 产物形态 `{let __cs: Vec<char> = (..).chars().collect(); let __i = ((0i64) as usize); __cs[__i].to_string()}` 与 `97i64` 比较 → `no implementation for String == i64`；原生同源产物为 `__cs[__i] as i64`（`temp/r3/native/var_assign.rs:65`）。根因：`src/ir/lz_codegen_lib.lz` 的 `Expr.IndexGet` 字符串分支无条件 `.to_string()`；原生 `expr_gen.rs:5657-5677` 是**上下文驱动**——`current_ret_ty`/`current_fn_ret_ty`/`current_expected_ty` 明确为 str/String 才 `.to_string()`，缺省即码点。rs-lz 是上下文无关生成器（`gen_expr_d` 112 处调用点），把「字符串语境」当成了缺省。
 - fix（两段式，含一次自我纠正）: ① 第一版直接把该分支改成恒发 `as i64` —— DEMO 快档 23→27 达标，但 `tests/rs_lz_families::g5_str_single_char_index_uses_char_table` 转红：该锁钉的正是「`-> str` 函数的尾表达式 `s[i]` 应发 `.to_string()`」（语料确实有此形态）。② 改为**语境互补**：IndexGet 缺省保持 `.to_string()`（G5 字符串语境不破），新增 `is_cmp_op` + `gen_numeric_ctx_operand`，只在**数值语境**（比较运算/`assert_eq!`/`assert_ne!` 且另一侧为数值）走 `gen_str_char_code`（码点）。落点：`gen_expr_d` 的 BinOp 比较分支 + `gen_call` 的 assert 宏分支。
 - verify: ① 4 例 `--emit=rs-lz` + `rustc --emit=metadata` 全 exit 0；② DEMO/01_basics 全量快档（类型检查）**OK 23→27 / RUSTC_FAIL 31→27**，逐条对照修复集恰为上述 4 例、**原始 23 个 OK 零回归**；③ `cargo test --test rs_lz_families` **18/18**（修正后复绿，锁定未破）；④ `cargo test --lib` 486/0；⑤ `bootstrap_rlib_override` 1/1。读数：`Reports/rslz-demo-baseline-r3.{md,json}`、`temp/r3/gate_r3b.log`。
-- reported_by: 小拳（2026-11-29 探索轮 T0r23）
+- reported_by: 小拳（2026-11-29 探索轮 T0r23）
+
 
 ## BUG-529 [2026-11-29T04:30:00Z] [high] FIXED
 - summary: rs-lz 的 `for` 循环与空列表迭代两处形态错误：① `for c in <str>` 裸发字符串 → `String is not an iterator`（E0277）；② `for e in []` 发 `Vec::new()`（无类型参数）→ E0282 `type annotations needed`。
@@ -3947,4 +3948,17 @@ commit：3f8512e（重映射自 未记）
 - fix: ① `module_prelude_entries` 的 `args` 形参 match 增加 `case _ =>` → 登记新编码 `@packH:<fn>#<idx>=<T>`；② `pack_lookup` 识别 `@packH:` → kind `H`；③ `pack_param_type` 对 `H` 发 `&[T]`；④ `gen_pack_call` 对 `H` 发 `f(&[a, b, c])`（原元组打包逻辑抽成 `gen_pack_call_tuple`，V/T 路径零改动）。
 - verify: functions_advanced 产物 `pub fn sum_all(args: &[i64]) -> i64` / `first_of(mut args: &[i64])`，调用点 `sum_all(&[])`/`sum_all(&[1i64, 2i64, 3i64])` 形态正确；该文件剩余唯一错误转为 **BUG-524**（返回闭包 `fn` vs `Arc<dyn Fn>`，F3 族）。
 - 过程记录（教训）: 首次插入时 `case _ =>` 的 oldString 命中到 `gs_pack_filtered` 的另一处同名分支，把 4 行注释+if 塞错位置，且回退时缩进少打 4 空格 ⇒ 生成器自身 `Parse error: Unexpected token in expression: Case`。**改 .lz 生成器后必须先用 `lang-zone <lib>.lz` 直接解析一遍拿语法错**，再谈 rustc 层判据。
-- reported_by: 小拳（2026-11-29 探索轮 T0r24）
+- reported_by: 小拳（2026-11-29 探索轮 T0r24）
+
+## BUG-531 [2026-11-29T05:10:00Z] [high] FIXED
+- summary: rs-lz 的 fn / impl 泛型签名只发 `<T>`，不补缺省约束 ⇒ 函数体里对泛型值 `clone()` 报 E0599（`no method named clone found for type parameter T`）。DEMO/01_basics/polish_12_generics 命中 2 处（`first<T>` 的 `xs[0].clone()`、`wrap<T>` 的 `x.clone()`）。
+- detail: 原生对无显式约束的泛型形参一律补 `Debug + Clone`：`pub fn first<T: Debug + std::clone::Clone>(...)`（`temp/r5/native/polish_12_generics.rs:55`）、`impl<T: std::clone::Clone + std::fmt::Debug> Box2<T>`（:29）；结构体/枚举**定义**不补（`pub struct Box2<T>`）。rs-lz 的 `generic_sig_b` 仅在 `generic_bounds` 非空时发约束。
+- fix: `src/ir/lz_codegen_lib.lz` 新增 `generic_sig_default`（无显式约束时补 `: Debug + std::clone::Clone`），fn 签名与 impl 头改用它；struct/enum 定义（`generic_sig`）与 trait 定义（仍 `generic_sig_b`）保持不变，与原生三档口径一致。
+- verify: polish_12_generics `--emit=rs-lz` + rustc 类型检查 exit 0（修复前 E0599×2）；structs 仍 OK（零回归抽查）；全量门禁读数见 `temp/r5/gate_r5.log`。
+- reported_by: 小拳（2026-11-29 探索轮 T0r25）
+
+## BUG-532 [2026-11-29T05:10:00Z] [medium] OPEN
+- summary: rs-lz 的 trait **默认方法**丢失方法体 —— trait 里带实现的 `def perimeter(self) -> int = ...` 被发成裸声明 `fn perimeter(&self) -> i64;`，实现方不补该方法即 E0046（`not all trait items implemented, missing: perimeter/doubled`）。DEMO/01_basics/traits、polish_13_traits 各 1 例。
+- detail: 根因在 IR 层：`src/ir/node.rs:501 TraitDef { methods: Vec<FnSig> }` 只带签名（FnSig 无 body），`convert_trait` 也不取 AST 方法体 ⇒ LZ 侧 `gen_trait_methods` 无从发射。原生 `gen_trait` 能发默认体（`temp/r5/native/traits.rs` 的 `fn perimeter(&self) -> i64 { self.area() * 2i64 }`），说明原生在别处保留了 body（需对齐其取数路径）。
+- 修法方向（未实施）：给 `TraitDef` 增 `defaults: Vec<(String, BlockIR)>`（或 `methods: Vec<(FnSig, Option<BlockIR>)>`），`convert_trait` 填 AST 方法体，`lz_codegen.rs` 的 schema 穿透与 `lz_codegen_lib.lz` 的 `Item.TraitDef` 模式同步扩位，`gen_trait_methods` 对有体方法发 `{ ... }`。属**IR schema 变更**，需连带改 lz_ir_lib.lz 与相关测试，建议单独一轮做。
+- reported_by: 小拳（2026-11-29 探索轮 T0r25）
