@@ -3976,7 +3976,8 @@ commit：3f8512e（重映射自 未记）
 ## BUG-533 [2026-11-29T08:30:00Z] [low] OPEN
 - summary: 	ests/dual_route_golden.rs 在本机 **4/4 全红**（IR 路线产物 rustc 编译失败——IR 回归，0.71s 内失败），经 stash 取证与 R6 改动无关（把 src/ir/lz_codegen.rs + lz_codegen_lib.lz 的 R6 改动 stash 后复跑，同样 4 red）⇒ 既有环境/基线问题。
 - detail: 属 IR 路线（--emit=ir 解析产物的自洽编译判据），与 rs-lz 路线独立。此前多轮门禁只跑 rs_lz_families/codegen_corner_fixes/embed 系，未覆盖本条，故本轮首次暴露。待定因：疑似该套件依赖 	arget/lane-bootstrap 或钉版 gnu 工具链（本机 gnu 未装）。
-- reported_by: 小拳（2026-11-29 探索轮 T0r26）
+- reported_by: 小拳（2026-11-29 探索轮 T0r26）
+
 
 ## BUG-534 [2026-11-29T10:00:00Z] [high] FIXED
 - summary: `str(x)` / `x as str` 的格式串选择错误 —— 旧实现只按「是否集合」区分（集合 `{:?}`、其余 `{}`），自定义 struct/enum 落在 `{}` ⇒ `MyStruct doesn't implement Display`（E0277，DEMO identifiers 的 `print(str(s1))`）。
@@ -3989,4 +3990,22 @@ commit：3f8512e（重映射自 未记）
 - summary: rs-lz **不发射魔法方法的运算符 trait impl**（`__add__`/`__sub__`/`__eq__` 等）—— 自定义类型的 `a + b` 渲染成 `a.__add__(b)`，但 impl 块里没有 `__add__` 方法 ⇒ E0599（identifiers 的 `MyStruct.__add__`）。
 - detail: 原生为每个魔法方法发 `impl std::ops::Add<X> for X { type Output = X; fn add(self, other: X) -> X { ... } }`（`temp/r5/native/identifiers.rs:49` 一带），rs-lz 的 `gen_impl_def` 只发固有 impl 且魔法方法被过滤。影响 DEMO：identifiers、polish_14_operators（`expected Money, found &Money` 同族）、polish_15_magic。
 - 修法方向：在 `gen_impl_def` 之后按魔法方法名补 `impl std::ops::*`（Add/Sub/Mul/Div/Rem + PartialEq/PartialOrd），或在固有 impl 里保留 `__add__` 并让 BinOp 发 `a.__add__(b)`；两条路都要处理 self 形态（`self` vs `&self`）与 `X` 的泛型实参。
-- reported_by: 小拳（2026-11-29 探索轮 T0r27）
+- reported_by: 小拳（2026-11-29 探索轮 T0r27）
+
+## BUG-538 [2026-11-29T12:30:00Z] [medium] FIXED
+- summary: rs-lz 对「负数字面量的一元负号」双重取负 —— 源码 `let neg = -9223372036854775808` 生成 `--9223372036854775808i64`（解析阶段已把 `-` 折进 LitInt），rustc 以 deny 级 lint 报 `this arithmetic operation will overflow`（attempt to negate `i64::MIN`）。DEMO polish_30_edge 命中。
+- detail: 全档（链接+运行）复核时暴露：该文件快档（类型检查）为 OK，但真 rustc 编译阶段红。属「快档看不见的早失败」。
+- fix: `src/ir/lz_codegen_lib.lz` 的 `Expr.UnOp` 分支：一元运算实参统一加括号；若 op 为 `-` 且实参是 `LitInt` 且值已为负（`n < 0`），直接发字面量本身（不再补负号）。
+- verify: polish_30_edge `--emit=rs-lz` → rustc 编译 exit 0 → 运行输出 `P30 edge OK` exit 0（修前编译 E deny lint）；抽查 polish_26_bitwise / control_flow / comments 全档 build+run 均 0；`cargo test --lib` 486/0。
+- reported_by: 小拳（2026-11-29 探索轮 T0r29）
+
+## BUG-536 [2026-11-29T12:30:00Z] [medium] OPEN
+- summary: rs-lz 的**字符串插值**恒用 `{:?}`，str 值被加引号 —— `f"lang-zone v2 by {name}"` 输出 `lang-zone v2 by "LZ"`，与 LZ 语义/native 输出（无引号）不一致；`str(<Dict>)` 亦输出 `name="LZ"` 而不是 `name=LZ`。DEMO polish_28_strings（f-string）、strings（str(dict)）运行时断言失败（exit=101）。
+- detail: `gen_fstring` 的插值一律 `{:?}`（`lz_codegen_lib.lz:3268` 附近，源码只带插值文本、无类型信息）；dict 走 Debug 亦带引号。native 侧有 print_arg_is_display / 自定义 dict 格式化。
+- 修法方向：`LitFStr` 在 IR 层保留「插值表达式的类型/是否 str」；或对 dict/string 提供 `lz_display` 垫片（`format!("{}")` 走 Display，字符串不加引号）。
+- reported_by: 小拳（2026-11-29 探索轮 T0r29）
+
+## BUG-537 [2026-11-29T12:30:00Z] [medium] OPEN
+- summary: rs-lz 的循环累加语义有偏差：DEMO loops.lz 全档运行断言 `left: 15 / right: 6` 失败（exit=101），native 同文件运行通过。
+- detail: 属「类型检查通过但运行结果不同」的静默错值族（最贵的一类）。需按 loops.lz 的具体用例定位（疑似 for-else / range 步长 / 循环变量作用域）。
+- reported_by: 小拳（2026-11-29 探索轮 T0r29）

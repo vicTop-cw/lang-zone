@@ -180,3 +180,13 @@
   - `README-FOR-AI.md` 新增「六·一、rs-lz DEMO 门禁」；`CHANGELOG.md` 的 Unreleased 段追加 R1–R7 七条修复与读数。
 - 门禁自身踩的坑（PS 5.1）：`ConvertFrom-Json` 对 JSON 数组返回**单个 Object[]**，外层再 `@()` 会变成「1 个元素的数组」⇒ 白名单恒为 1 条、所有失败误判为回归。修法：`$allow = @($parsed | ForEach-Object { [string]$_ })` 逐元素展开。
 - 下一步：R9 用门禁全量复核 + 抽样真编译运行；R10 收口交接。
+
+## 2026-11-29 R9（T0r29）（10 轮连续自驱 · 轮 9）：全档复核 + 负数字面量（T0r29 / BUG-538）
+
+- 目标：用**全档**（emit → rustc 链接 → 真运行）复核 R6 的 32 个「快档 OK」文件，验证快档不是幻觉。
+- 读数（32 个）：**28 全档 OK / 3 RUN_FAIL / 1 RUSTC_FAIL**。
+  - RUSTC_FAIL：`polish_30_edge` —— `--9223372036854775808i64`（负数字面量被二次取负）⇒ 本轮修掉（BUG-538），修后全档 run 输出 `P30 edge OK`。
+  - RUN_FAIL 三条（**快档看不见**，是静默错值/断言级）：`strings`、`polish_28_strings`（插值/str(dict) 带引号，BUG-536）、`loops`（累加 15 vs 6，BUG-537）。
+- 结论：**快档 = 类型闸，不等于完成**；收口必须至少抽样全档。本轮把「快档 OK 但全档红」的 4 条全部入账，不粉饰。
+- 回归：lib 486/0；抽查 polish_26_bitwise / control_flow / comments 全档 build+run 均 OK（UnOp 加括号改动零回归）。
+- 下一步：R10 收口——总报告 + 账本/交接 + 残余 OPEN 清单（BUG-535/536/537 + BUG-480 既有锁 + BUG-533 既有环境）。

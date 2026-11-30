@@ -1558,7 +1558,16 @@ def gen_expr_d(e: Expr, fn_raises: MaybeIrType, user_fns: List[str], tbm: List[(
                 gen_numeric_ctx_operand(l, r, fn_raises, user_fns, tbm, vem, decl.clone()) + " ".to_string() + o.to_string() + " ".to_string() + gen_numeric_ctx_operand(r, l, fn_raises, user_fns, tbm, vem, decl.clone())
             else:
                 gen_expr_d(l, fn_raises, user_fns, tbm, vem, decl.clone()) + " ".to_string() + o.to_string() + " ".to_string() + gen_expr_d(r, fn_raises, user_fns, tbm, vem, decl.clone())
-        case Expr.UnOp(op: o, operand: p, ty: t) => o.to_string() + gen_expr_d(p, fn_raises, user_fns, tbm, vem, decl.clone())
+        case Expr.UnOp(op: o, operand: p, ty: t) =>
+            // T0r29（BUG-538）：一元运算实参加括号 —— 否则 `-(-9223372036854775808i64)`
+            // 退化成 `--9223372036854775808i64`，rustc 判「attempt to negate i64::MIN」。
+            match p:
+                case Expr.LitInt(v: n, ty: nt) =>
+                    // 解析阶段已把 `-<lit>` 折进字面量（LitInt(-9223372036854775808)），
+                    // 此处再补一元负号会发 `--9223372036854775808i64`（rustc deny: negate i64::MIN）。
+                    if o == "-" and n < 0: gen_expr_d(p, fn_raises, user_fns, tbm, vem, decl.clone())
+                    else: o.to_string() + "(".to_string() + gen_expr_d(p, fn_raises, user_fns, tbm, vem, decl.clone()) + ")".to_string()
+                case _ => o.to_string() + "(".to_string() + gen_expr_d(p, fn_raises, user_fns, tbm, vem, decl.clone()) + ")".to_string()
         case Expr.StructCtor(name: n, fields: fs, ty: t) =>
             if n == "Range":
                 gen_range_ctor(fs, user_fns, tbm, vem)
