@@ -3948,3 +3948,13 @@ commit：3f8512e（重映射自 未记）
   （lz_ir_bootstrap 25 passed、codegen_corner_fixes 47 passed、rs_lz_families 21 passed、
   find_bug_libs 12 passed）。真 `.lz→.rs→rustc→运行` 逐字比对（三条 rs-lz 家族锁均编译运行通过）。
 - reported_by: 统帅-CEO(iter-22:00 定时轮 T0r21 收口)
+
+## BUG-528 [2026-12-04T10:15:00Z] [medium] OPEN
+- summary: rs-lz assert_eq!/assert_ne! 实参字符串单字符下标 E0277（String == i64）
+- detail: rs-lz 自举路径：assert_eq!(s[i], n) 的实参 s[i] 经 gen_expr_d 的 IndexGet 字符串分支发 __cs[__i].to_string()（字符串语境，对齐 char_at 返回 str），但 assert_eq! 比较语境期望 i64 ⇒ String == i64 E0277。原生 expr_gen.rs:5657-5677 靠 current_expected_ty（取另一实参类型）分流：期望 str 发 to_string，否则发 as i64。rs-lz 的 gen_expr_d/call_args_list 无 expected_ty 上下文，无法在 assert_eq! 语境分流。尝试在 gen_call 加 assert_eq! 分支强制数值语境（gen_str_char_code 发 as i64），但 rs-lz 产物已预置 assert_eq! Rust 宏定义，分支把宏当函数渲染致冲突，回退。需给 gen_expr_d/call_args_list 增加 expected_ty 上下文传递（对齐原生 current_expected_ty）。复现：DEMO/01_basics/{strings,var_assign,polish_30_edge}.lz 的 assert_eq!(s[i], n)。回归锁：tests/demo_rslz_gate.rs::demo_rslz_subset_gate（15 子集，3 个因本缺口失败）。
+- reported_by: 统帅-CEO(iter-16:00 探索轮 T0r22)
+
+## BUG-529 [2026-12-04T10:15:00Z] [medium] OPEN
+- summary: rs-lz for...else labeled block 缺失（else_body 丢弃，break 不跳 else）
+- detail: rs-lz 自举路径：Stmt.For 分支的 else_body 参数存在但未渲染，or i in r: body else: elsebody 的 else 体被丢弃。原生 stmt_gen.rs:1964-1968 用 labeled block：reak 'label 跳出整个块跳过 else。rs-lz 此前直发 or i in r { body }（无 else，无 label）。DEMO/01_basics/loops.lz:85-89 的 or i in 0..3: pass else: ran_else = True 断言 ran_else==True，rs-lz 产物 ran_else 恒 False（循环正常结束但 else 体未执行）。DEMO 注释已标注为已知遗留缺陷（break 未生成 break 'label）。需实现 labeled block + break 改写（对齐原生 stmt_gen.rs:1964-2180）。复现：DEMO/01_basics/loops.lz。回归锁：tests/demo_rslz_gate.rs::demo_rslz_subset_gate（loops 因本缺口运行断言失败）。
+- reported_by: 统帅-CEO(iter-16:00 探索轮 T0r22)

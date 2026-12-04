@@ -1350,6 +1350,36 @@ def is_index_get_expr(e: Expr) -> bool =
 // 值位置入口（gen_stmt 的 Let/Assign/Return/ExprStmt、gen_value_body 尾表达式、
 // gen_let / gen_rebind_assign、while/if 条件、for 迭代器、match 主语与臂 guard）
 // 一律调 gen_expr_d 携带真实 decl；其余历史调用点继续走薄封装 gen_expr（传 ""）。
+// P1（对齐原生 expr_gen.rs:6365-6372）：判操作数是否为 i64::MIN 字面量 ——
+// `-(-9223372036854775808)` 常量求值触发 arithmetic_overflow deny，原生在 UnOp Neg
+// 分支识别后直发 `i64::MIN`。i64::MIN = -9223372036854775808。
+def is_lit_int_min(e: Expr) -> bool =
+    match e:
+        case Expr.LitInt(v: n, ty: _) => n == -9223372036854775808
+        case _ => false
+
+// BUG-526：判迭代表达式是否为空列表字面量 `[]`。
+// `for e in []` 在 Rust 端 `vec![]` 无类型约束 → E0282，须直发 `Vec::<i64>::new()`
+// （对齐原生 expr_gen.rs 对无上下文空列表迭代的默认 i64 推断）。
+def is_empty_list_lit(e: Expr) -> bool =
+    match e:
+        case Expr.ListLit(items: xs, ty: _) => xs.len() == 0
+        case _ => false
+
+// BUG-526：判 MaybeExpr 是否为 YesExpr（for guard 存在性）。
+def is_yes_maybe_expr(e: MaybeExpr) -> bool =
+    match e:
+        case MaybeExpr.YesExpr(value: _) => true
+        case MaybeExpr.NoExpr => false
+
+// BUG-526：for guard 前缀。guard 存在时返回 `if <guard> `，否则返回空串。
+// 用语义等价的 `if guard { body }` 包裹循环体（对齐原生 `(iter).filter(|i| { guard })`
+// 的运行语义；guard 里的循环变量在循环体内是值类型，无需解引用）。
+def gen_for_guard_prefix(g: MaybeExpr, fn_raises: MaybeIrType, user_fns: List[str], tbm: List[(str, List[(str, bool)])], vem: List[(str, List[(str, List[str])])], decl: String) -> String =
+    match g:
+        case MaybeExpr.YesExpr(value: gv) => "if ".to_string() + gen_expr_ctx(gv, fn_raises, user_fns, tbm, vem, decl) + " ".to_string()
+        case MaybeExpr.NoExpr => "".to_string()
+
 def gen_expr_d(e: Expr, fn_raises: MaybeIrType, user_fns: List[str], tbm: List[(str, List[(str, bool)])], vem: List[(str, List[(str, List[str])])], decl: String) -> String =
     match e:
         case Expr.LitInt(v: n, ty: t) => n.to_string() + "i64".to_string()
@@ -1405,8 +1435,13 @@ def gen_expr_d(e: Expr, fn_raises: MaybeIrType, user_fns: List[str], tbm: List[(
                     idx_base + ".".to_string() + ti.to_string() + elem_cl
                 // G5：字符串单字符下标 `s[i]`。Rust 的 `str`/`String` 只实现 Range 索引，
                 // `s[i]` 直接 E0277（the type `str` cannot be indexed by `usize`）。
-                // 原生 expr_gen.rs:5665-5682 发「先收集 chars 再按字符下标取」的块，
-                // 字符串语境取 `.to_string()`（i64 码点形态由 Cast 分支单独发）。
+                // 原生 expr_gen.rs:5657-5677 发「先收集 chars 再按字符下标取」的块，
+                // 并按期望类型分流：期望 str/String 时取 `.to_string()`，否则取 `as i64`
+                // （码点数值）。此处取字符串语境 `.to_string()`（对齐 char_at 返回 str
+                // 的形态）；数值语境（如 int(s[i])、assert_eq!(s[i], n)）由调用方的
+                // Cast 分支（is_numeric_target 时走 gen_str_char_code 发 as i64）单独处理。
+                // 注：assert_eq!(s[i], n) 的 i64 期望语境需 current_expected_ty 上下文，
+                // rs-lz 暂无该上下文，此处保持 to_string（由后续轮次补 expected_ty 传递）。
                 elif is_string_irtype(bty) and not is_range_key_expr(k):
                     "{let __cs: Vec<char> = (".to_string() + idx_base + ").chars().collect(); let __i = ((".to_string() + gen_expr_d(k, fn_raises, user_fns, tbm, vem, decl.clone()) + ") as usize); __cs[__i].to_string()}".to_string()
                 else:
@@ -1542,7 +1577,15 @@ def gen_expr_d(e: Expr, fn_raises: MaybeIrType, user_fns: List[str], tbm: List[(
                     mix_l + " ".to_string() + o.to_string() + " ".to_string() + mix_r
             else:
                 gen_expr_d(l, fn_raises, user_fns, tbm, vem, decl.clone()) + " ".to_string() + o.to_string() + " ".to_string() + gen_expr_d(r, fn_raises, user_fns, tbm, vem, decl.clone())
-        case Expr.UnOp(op: o, operand: p, ty: t) => o.to_string() + gen_expr_d(p, fn_raises, user_fns, tbm, vem, decl.clone())
+        case Expr.UnOp(op: o, operand: p, ty: t) =>
+            // P1（对齐原生 expr_gen.rs:6365-6372）：i64::MIN 特判 —— `-(-9223372036854775808)`
+            // 在常量求值时触发 `#[deny(arithmetic_overflow)]`（i64::MIN 取负溢出）。
+            // 原生在 UnOp Neg 分支识别操作数为 LitInt 且值 == i64::MIN 时直接发 `i64::MIN`，
+            // 跳过负号。此处同款特判，否则 `--9223372036854775808i64` 编译失败。
+            if o == "-" and is_lit_int_min(p):
+                "i64::MIN".to_string()
+            else:
+                o.to_string() + gen_expr_d(p, fn_raises, user_fns, tbm, vem, decl.clone())
         case Expr.StructCtor(name: n, fields: fs, ty: t) =>
             if n == "Range":
                 gen_range_ctor(fs, user_fns, tbm, vem)
@@ -1599,9 +1642,11 @@ def gen_expr_d(e: Expr, fn_raises: MaybeIrType, user_fns: List[str], tbm: List[(
         case Expr.ListLit(items: xs, ty: t) =>
             // BUG-426：LZ 列表字面量必须发 `vec![…]`——Rust 数组 `[…]` 的类型是
             // `[T; N]`，与 LZ 的 List<T>（Rust `Vec<T>`）不符 ⇒ E0308 expected Vec<T>,
-            // found [T; N]；空列表发 `Vec::new()`（对齐原生）。
+            // found [T; N]。空列表发 `vec![]`（对齐原生 expr_gen.rs:7961 无类型信息路径），
+            // 让 Rust 在赋值/迭代上下文自行推断元素类型——比 `Vec::<i64>::new()`（强制
+            // i64，赋值目标 List<String> 时 E0308）或裸 `Vec::new()`（无类型，E0282）更稳。
             if xs.len() == 0:
-                "Vec::new()".to_string()
+                "vec![]".to_string()
             else:
                 "vec![".to_string() + expr_cs_list(xs, fn_raises, user_fns, tbm, vem) + "]".to_string()
         case Expr.BlockExpr(stmts: ss, ty: t) =>
@@ -1971,6 +2016,12 @@ def gen_method_call_inner(r: Expr, m: str, a: List[Expr], t: IrType, fn_raises: 
         // BUG-440：同上，`contains_key(&self, key: &Q)` 需借位；改名到 contains_key 见
         // lz_method_rename。原生渲染 `d.contains_key(&k)` / `d.contains_key("b")`。
         recv0 + ".contains_key(".to_string() + dict_key_arg(a[0].clone(), fn_raises, user_fns, tbm, vem) + ")".to_string()
+    elif m == "insert" and a.len() == 2 and is_list_irtype(expr_ty(r)):
+        // BUG-526：List/Vec 的 `insert(index, value)` 在 Rust 端签名是
+        // `insert(&mut self, index: usize, element: T)`——索引须 cast 为 usize。
+        // rs-lz 此前无 List insert 专门分支，落到通用方法调用直发 `zs.insert(1i64, 2i64)`
+        // → E0308 expected usize, found i64。原生 codegen 渲染 `zs.insert((1i64) as usize, 2i64)`。
+        recv0 + ".insert((".to_string() + gen_expr(a[0].clone(), fn_raises, user_fns, tbm, vem) + ") as usize, ".to_string() + gen_expr(a[1].clone(), fn_raises, user_fns, tbm, vem) + ")".to_string()
     elif m == "insert" and a.len() == 2 and is_dict_irtype(expr_ty(r)):
         // BUG-440：`insert(self, k: K, v: V)` 的键须**按值持有**（BTreeMap/HashMap 无
         // Borrow 借用键的 insert）。LZ 的 Dict 键统一是 str，Rust 端 `BTreeMap<String,V>`
@@ -1987,6 +2038,12 @@ def gen_method_call_inner(r: Expr, m: str, a: List[Expr], t: IrType, fn_raises: 
         // 直发 `s.remove(2i64)` → E0308 expected `&i64`, found `i64`；原生渲染
         // `s.remove(&2i64)`（与 BUG-449 的 Set.contains 同族）。
         "(".to_string() + recv0 + ").remove(&".to_string() + gen_expr(a[0].clone(), fn_raises, user_fns, tbm, vem) + ")".to_string()
+    elif m == "remove" and a.len() == 1 and is_list_irtype(expr_ty(r)):
+        // BUG-526：List/Vec 的 `remove(index)` 在 Rust 端签名是
+        // `remove(&mut self, index: usize) -> T`——索引须 cast 为 usize。
+        // rs-lz 此前无 List remove 专门分支，落到通用方法调用直发 `zs.remove(1i64)`
+        // → E0308 expected usize, found i64。原生 codegen 渲染 `zs.remove((1i64) as usize)`。
+        recv0 + ".remove((".to_string() + gen_expr(a[0].clone(), fn_raises, user_fns, tbm, vem) + ") as usize)".to_string()
     elif m == "filter" and a.len() == 1 and is_range_irtype(expr_ty(r)):
         // BUG-436：Range 已是 Iterator，直接 .filter() 后 .collect::<Vec<_>>()；
         // 不得插 .iter().cloned()（Range 无 .iter() → E0599）。filter 闭包参数是
@@ -2898,7 +2955,21 @@ def gen_stmt(s: Stmt, is_tail: bool, is_main: bool, auto_mut: String, fn_raises:
         case Stmt.Pass => "();  // pass".to_string()
         case Stmt.For(var: v, iter: it, guard_e: g, body: b, else_body: eb) =>
             // T0r48：迭代器表达式是值位置。
-            "for ".to_string() + v + " in ".to_string() + gen_expr_d(it, fn_raises, user_fns, tbm, vem, decl.clone()) + " ".to_string() + gen_block(b, fn_raises, user_fns, tbm, vem, decl.clone())
+            // BUG-526：Str 类型的迭代表达式在 Rust 端 String 不可直接迭代（E0277），
+            // 须追加 `.chars()` 得到 char 迭代器。rs-lz 此前直发 `for ch in "lz".to_string()`
+            // → E0277 String is not an iterator；原生渲染 `for ch in "lz".to_string().chars()`。
+            // BUG-526（本轮）：for guard + 空列表迭代两缺口。
+            //   ① 空列表迭代 `for e in []`：`vec![]` 在迭代语境无类型约束 → E0282。
+            //     原生 expr_gen.rs 对 `for e in []` 发 `(Vec::<i64>::new()).into_iter()`
+            //     （无上下文默认 i64）。此处对空 ListLit 迭代直发 `Vec::<i64>::new()`。
+            //   ② for guard `for i in r if c:`：原生发 `(r).filter(|i| { c })`，
+            //     rs-lz 此前丢弃 guard_e 直发 `for i in r`（guard 失效，迭代全部元素）。
+            //     此处用语义等价的 `if guard { body }` 包裹循环体（guard 里的循环变量
+            //     在循环体内是值类型，与原生 guard 语境一致，无需解引用）。
+            let iter_base = (if is_empty_list_lit(it): "Vec::<i64>::new()".to_string() else: gen_expr_d(it, fn_raises, user_fns, tbm, vem, decl.clone())).to_string()
+            let iter_s = (iter_base + ".chars()".to_string() if (expr_ty(it) == IrType.Str) else iter_base).to_string()
+            let body_wrap = "{".to_string() + gen_for_guard_prefix(g, fn_raises, user_fns, tbm, vem, decl.clone()) + gen_block(b, fn_raises, user_fns, tbm, vem, decl.clone()) + "}".to_string()
+            "for ".to_string() + v + " in ".to_string() + iter_s + " ".to_string() + body_wrap
         case Stmt.Match(scrutinee: s, arms: as_) =>
             // BUG-420：值位置（函数尾/块尾）的 match 直出，各分支体经 gen_value_block
             // 产出值；语句位置用 `let _ = match …;` 丢弃值（否则「非 () 类型的表达式
@@ -3263,7 +3334,12 @@ def gen_fstring(s: str, user_fns: List[str]) -> String =
                             break
                         j = j + 1
                     let expr = chars_slice(cs, i + 1, j)
-                    fmt = fmt + "{:?}".to_string()
+                    // BUG-526：f-string 插值格式串对齐原生——已绑定的插值变量走 Display `{}`
+                    // （字符串化输出，不带引号），未绑定变量（引外部符号）发空串。
+                    // rs-lz 此前恒发 `{:?}`，使 str 变量插值打印出带引号（`hello "world"`），
+                    // 与原生（`hello world`）不一致。
+                    let disp = (is_bare_ident(expr) and bound_lookup(user_fns, expr))
+                    fmt = fmt + ("{}".to_string() if disp else "{:?}".to_string())
                     // G8：插值里引用模块内**未绑定**的裸标识符（探针语料 `f"hello {name}"`
                     // 引外部符号）→ 发空串。原生 collect_unbound_fstring_vars
                     // （scan.rs:1245）同口径：批测口径只编译不运行，故替换为空串。

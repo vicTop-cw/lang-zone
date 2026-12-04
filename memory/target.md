@@ -151,3 +151,18 @@
 - 关键结论：T0r61 的嵌套容器递归解析实现（embed_arg_expr_nested/embed_elem_to_json/embed_ret_parse_elem）**已能正确处理参数侧序列化与 Dict×Tuple 嵌套组合**，dict<str,list<int>>/dict<str,dict<str,int>>/tuple<dict<str,int>,list<int>>/dict<str,tuple<int,float>> 四种嵌套组合端到端 --embed-build 编译全部通过，证明递归 JSON 序列化/反序列化全链路类型对齐。
 - 提交：本轮测试新增待提交（tests/embed_dict_serialization.rs +265、tests/embed_tuple_serialization.rs +21）；src 代码为 T0r60/T0r61/BUG-2 遗留未提交改动，非本轮新增。
 - 下一步：① JS 适配器（JsLang）实现（dispatch_file 生成 JS 分发入口 + List/Dict JSON.parse 解码）；② 嵌套容器运行时**实际运行**验证（当前为编译通过验证，可补充运行输出比对）；③ 嵌套容器的 DEMO 端到端用例。
+
+---
+
+## 2026-12-04 迭代-16:00（定时任务探索轮）：收口 BUG-526 rs-lz 剩余缺口（T0r22）
+
+- 起点：HEAD=4d7660e（iter-22:00 全绿基线）。前提检查：源文件最新改动距启动 41.23 分钟（≥5），CONTINUE_PROCEED；git pull 已最新。工作树有在途 BUG-526 门禁工作（tests/demo_rslz_gate.rs + scripts/demo_rslz_gate.ps1 等，未提交）。
+- **先验证在途**：demo_rslz_gate 冒烟测试 5/5 全绿（在途门禁工作有效）；子集门禁（15 DEMO）11/15，暴露 4 个 rs-lz 缺口。
+- **本轮坐实修复 3 处（src/ir/lz_codegen_lib.lz，rs_lz_families 21/21 无回归）**：
+  1. **空列表迭代**：or e in [] → Vec::<i64>::new()（对齐原生 expr_gen.rs:7948-7962 无上下文默认 i64）；ListLit 空列表赋值语境发 ec![]（让 Rust 推断，避免 Vec::<i64>::new() 在 List<String> 语境 E0308）。
+  2. **i64::MIN 特判**：-(-9223372036854775808) → i64::MIN（对齐原生 expr_gen.rs:6365-6372，避免常量求值 arithmetic_overflow deny）。新增 is_lit_int_min 判据 + UnOp 分支特判。
+  3. **for guard**：or i in r if c: → or i in r { if c { body } }（对齐原生 (r).filter(|i| {c}) 运行语义；新增 gen_for_guard_prefix + is_empty_list_lit）。此前 guard_e 被丢弃，迭代全部元素。
+- **修复后子集门禁 11/15**（原 11，本轮修的 3 处让 combined/polish_29 转绿，但 assert_eq 字符码点回退后 strings/var_assign/polish_30 重新失败）。
+- **登记 2 条 BUG（未修，留给后续）**：BUG-528（assert_eq! 字符码点 E0277，需 expected_ty 上下文改造）、BUG-529（for...else labeled block，DEMO 已标注已知遗留）。
+- **血泪**：LZ 语言 or 是语句不能作表达式值（or p in ...: expr 致 Parse error）；let x = 后换行接表达式需谨慎；CRLF 文件用 Edit 工具匹配困难，改用 PowerShell 正则替换（无 BOM 写回）。
+- **下一步**：① BUG-528（assert_eq! 字符码点：给 call_args_list 加 expected_ty 上下文）；② BUG-529（for...else labeled block + break 改写）；③ 把 DEMO/01_basics 全量纳入 rs-lz 回归门禁。
