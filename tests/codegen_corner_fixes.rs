@@ -1270,8 +1270,8 @@ def main() =
         r.diag
     );
     assert!(
-        r.rust.contains("format!(\"中文{:?}值\""),
-        "f-string 应按字符解析成 format! 模板：\n{}",
+        r.rust.contains("format!(\"中文{}值\"") && r.rust.contains("__lz_fmt(&(汇总))"),
+        "f-string 应按字符解析成 format! 模板（BUG-536：插值走 __lz_fmt 垫片）：\n{}",
         r.rust
     );
     assert!(

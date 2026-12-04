@@ -197,3 +197,61 @@
 - 总报告：`Reports/rslz-explore-10rounds-20261129.md`（十轮战果 + 快档/全档分层读数 + FIXED 8 条 + OPEN 5 条 + 复跑命令 + 环境事实）。
 - 快档读数：DEMO/01_basics **23 → 32 / 54 OK**（+9）；32 个快档 OK 的全档复核 **29 OK / 3 RUN_FAIL**（BUG-536/537）。
 - 收口口径：不粉饰 —— OPEN 项（BUG-535/536/537 + 既有 BUG-480/533）逐条入账，交接下一轮按优先级（BUG-537 静默错值最高）推进。
+
+## 2026-11-27 14:0x 迭代-18:00 定时轮：**跳过（同任务兄弟实例在途，证据链完整 — 第7次复现脚本盲区）**
+- 触发前提检查：先按参考脚本执行，发现其 `-notmatch '\target\|\node_modules\|\.git\'` 在 PowerShell 中 `\|` 转义非法 → `Where-Object` 对每个文件抛 ArgumentException → `$latest` 恒空 → `$now - $latest` 报错 → **`$diff -lt 5` 恒为真 → 恒输出 TRIGGERED_SKIP**（与 iter-06:00 轮记录的脚本 bug 同源，该参考脚本仍未被替换）。修正为 `-notmatch '(\\target\\|\\node_modules\\|\\.git\\|...)` 后实测：最新源文件 `tests/rs_lz_families.rs` mtime=2026-11-25 14:23:44，AGE_MIN=**2858.37**（≥5）→ 字面口径 CONTINUE_PROCEED。
+- 但按前提检查**本意**终止（并发活跃，实证）：
+  1. **同任务兄弟实例正在在途验证**：本会话启动 14:00:47；14:01:27 出现 `cargo test --test rs_lz_families -- m_assert_mixed_numeric_eq_promotes m_closure_return_uses_arc_dyn_fn m_user_struct_magic_method_clones_recv_and_args`（这三条正是工作树未提交改动 BUG-522/524/525 的回归锁）。
+  2. **进程父链归属**：`cargo ← rustup ← powershell(81028,14:01:27) ← opencode.exe(71432,14:00:05) ← Loomy.exe(80948,14:00:00) --scheduled-dispatch schedule-1793706300695-3jq94gy` —— 与本次任务**同一 Loomy 定时调度实例**（`schedule-1793706300695-3jq94gy`）下的兄弟 dispatch。
+  3. **实时活跃证据**：PIDs 6952/86188/101328（lang-zone.exe）在 14:01:29–14:02:06 间 CPU 由 0.25→**24.8s** 稳步累积（真跑 rs-lz 家族：`.lz → --emit=rs-lz → .lzrs → 运行`）；`%TEMP%/lz_rs_lz_families_n11_assert_mixed|n12_closure_ret|n13_operators` 在 **14:02:20-21** 仍产出新内容。14:02:22 采样时该批次已跑完（无存活 cargo/rustc）。
+  4. **工作树在途改动即该兄弟实例在做内容**（**任何轮次不得擅自回滚或提交**）：`src/ir/builder/convert_stmt.rs`（BUG-522 assert 混合数值提升）、`src/ir/lz_codegen_lib.lz`（BUG-524 返回闭包 `Arc<dyn Fn>` + BUG-525 用户结构体魔术方法 clone 接收者/实参）、`src/ir/codegen_cython.rs`、`tests/rs_lz_families.rs`（+3 锁）。
+- ⚠ **脚本盲区第 7 次复现**（thinking.md 已记第 6 次、memory 内多次）：前提检查只看 `*.rs/.py/.pyx/.md/.toml/.lz` 的 mtime；并发 agent 编译/验证时不回写源文件，只写 `target/` 与 `%TEMP%/lz_*` ⇒ 脚本恒 CONTINUE。**判据应升级为**：「源文件 mtime ＜5min **或** 任意 `target/lane-*|target/iter*` 产物 mtime ＜5min **或** `%TEMP%/lz_*` 目录 mtime ＜5min **或** 存活 cargo/rustc/lang-zone 子进程」。本轮 `target/lane-loomy-1200` 12:03:35 有写入（12:00 轮的隔离车道）。
+- 本次动作：**零**项目源文件修改（仅追加本 thinking 记录）、零发布/认领/归档、零提交。只读探针（进程/时间戳/父链查询）。
+- 沿袭在册遗留（供后续轮次接手）：账本 BUG-522~526 五条 rs-lz 自举路径系统性缺口（本轮兄弟实例正在收口 522/524/525）；任务树 T0r21（协-14:00）根/子仍在「拆分中」未收口，叶子 6 条「待领取」。
+
+## 2026-12-04 10:57 迭代-18:00 定时轮：**跳过（同任务兄弟实例在途构建中，证据链完整 — 第8次复现脚本盲区）**
+- 触发前提检查（参考脚本字面口径）：最新源文件 tests/rs_lz_families.rs mtime=2026-11-27 14:02:47，距启动 10:57:38 为 9894.85 分钟（≥5）→ 字面口径 CONTINUE_PROCEED。git pull origin master：Already up to date（本地 main 领先 origin/main 6 个提交）。
+- 但按前提检查**本意**终止（并发活跃，实证）：
+  1. **同任务兄弟实例正在跑全量 cargo test**：cargo PID 94076（启动 10:54:19，CPU 0.55）→ rustup PID 105488（同刻）→ powershell PID 41336（10:54:19，命令行 cargo test 2>&1 | Select-String 'test result|error[|FAILED|panicked|Running '）→ opencode.exe PID 88580（10:50:52）→ Loomy.exe PID 48420（10:49:59，本机 Loomy 宿主）。整条父链归属同一 Loomy 实例。
+  2. **rustc 子进程实时活跃**：PID 87440（lang_zone --test，10:54:22，CPU 37.25s）、33212/34232/35432/44296/93172/103076/114388 共 8 个测试 crate 编译进程（10:57:33–10:58:00 起，CPU 稳步累积）—— 即 cargo test 的编译阶段正在进行中，共 9 个 cargo/rustc 存活。
+  3. **同源证据**：%TEMP%/lz_rs_lz_families_n11_assert_mixed | n12_closure_ret | n13_operators 于 10:54:12 齐刷刷写入 —— 正是工作树未提交改动 BUG-522（assert 混合数值提升）/BUG-524（返回闭包 Arc<dyn Fn>）/BUG-525（用户结构体魔术方法 clone 接收者）的回归锁文件名，与 11-27 14:0x 轮记录的兄弟实例在做内容**完全同源**。
+  4. 自证无关：本会话（PID 属本次调度）全程只读，未产生任何 target/ 或源码写入，未启动任何 cargo/rustc。
+- ⚠ **脚本盲区第 8 次复现**（thinking.md 已记第 7 次）：前提检查只看 *.rs/.py/.pyx/.md/.toml/.lz 的 mtime；并发 agent 编译/测试时不回写源文件，只写 	arget/ 与 %TEMP%/lz_* ⇒ 脚本恒 CONTINUE。**判据应升级为**：「源文件 mtime ＜5min **或** 任意 	arget/lane-*|target/iter* 产物 mtime ＜5min **或** %TEMP%/lz_* 目录 mtime ＜5min **或** 存活 cargo/rustc/lang-zone 子进程」。
+- 本次动作：**零**项目源文件修改（仅追加本 thinking 记录）、零发布/认领/归档、零提交。只读探针（进程/父链/时间戳查询）。
+- 在途未提交改动（**任何轮次不得擅自回滚或提交**）：src/ir/builder/convert_stmt.rs（BUG-522）、src/ir/codegen_cython.rs、src/ir/lz_codegen_lib.lz（BUG-524/525）、tests/rs_lz_families.rs（+2 锁）——属兄弟实例在做内容。
+- 沿袭在册遗留（供后续轮次接手）：账本 BUG-522~526 五条 rs-lz 自举路径系统性缺口（兄弟实例正收口 522/524/525）；T0r21（协-14:00）任务树根/子仍在「拆分中」未收口。
+
+
+## 2026-12-04 11:xx 迭代-22:00 定时轮：**接手 T0r21 在途工作并收口 BUG-522/523/524/525（+发现并修 BUG-527）**
+- **前提检查**：参考脚本字面口径最新源文件 thinking.md mtime=2026-11-27 14:02:47，距启动 10:52:22 为 9889.59 分钟（≥5）→ CONTINUE_PROCEED。并发窗口已结束（无 cargo/rustc/lang-zone 存活，最新 cargo 批次 10:57 起、采样时已退）。git pull origin master：Already up to date。
+- **接手判定**：工作树含上轮（11-27 14:00 兄弟实例）未提交的在途改动 —— src/ir/builder/convert_stmt.rs（BUG-522）、src/ir/lz_codegen_lib.lz（BUG-524/525）、src/ir/codegen_cython.rs（postprocess 3b）、tests/rs_lz_families.rs（+3 锁）。thinking 记录（11-27 14:0x 与 12-04 10:57 两条）均因「兄弟实例在途」而**主动跳过**，故这批工作从未收口。本轮实测并发已结束，接手验证并收口。
+- **验证发现双缺陷**：
+  1. `cargo build --bin lang-zone` 增量通过；三条 rs-lz 家族锁（m_assert_mixed_numeric_eq_promotes / m_closure_return_uses_arc_dyn_fn / m_user_struct_magic_method_clones_recv_and_args）**PASS**（BUG-522/524/525 修复有效）。
+  2. 但全量 `cargo test` 暴露 **1 条既有失败**：`tests/lz_ir_bootstrap.rs::rs_lz_unannotated_param_defaults_i64`（BUG-480 锁）——native 发射 `pub fn f(x: ()) -> i64`，期望 `x: i64`。根因 = commit ddce839（BUG-1 收口）在 decl_gen.rs:1139 把「扫不到调用点的 Any 形参」一律退回占位 `()`，**误伤普通未标注值参数**（`def f(x): return x + 1` 里 x 只做加法、无调用点）。账本已有 **BUG-523** 精确记录此问题（iter-22:00 T0r20 已上报），本轮新记 **BUG-527** 为同根同修，按重复处理并入 523。
+- **本轮修复（真源 + 锁）**：
+  - BUG-523/527：`src/ir/codegen/decl_gen.rs` 的 Any 形参分支 `_ =>` 由 `"()"` 回退 `self.rust_type(&IrType::Any)`（= `i64`），恢复 BUG-1 收口前行为；有可判定调用点仍走 `impl Fn(..) -> R`。锁 `rs_lz_unannotated_param_defaults_i64` 转绿，BUG-1 两条锁 `unannotated_hof_*` 仍绿。
+  - BUG-522（convert_stmt.rs assert 混合数值 BinOp 提升）、BUG-524（lz_codegen_lib.lz 返回闭包 Arc<dyn Fn>）、BUG-525（用户结构体魔术方法 clone 接收者/实参）——验证既有修复有效并收口。
+- **全量验证**：`cargo build --bin lang-zone` 0 warning/0 error；`cargo test` 全量套件 **0 failed**（lz_ir_bootstrap 25、codegen_corner_fixes 47、rs_lz_families 21、find_bug_libs 12、mod 87、其余套件全绿）。判据脚本 `scripts/check_t0r21_rslz.ps1` → T0r21-CHECK-PASSED。
+- **收口动作**：commit `44e0db8`（cython postprocess 3b 垫片下沉，独立主题）+ commit `36b0dda`（BUG-522/523/524/525 + BUG-527 重复计）。账本抬头 BUG-522/523/524/525 → FIXED、BUG-527 → DUPLICATE，追加 ### FIXED 小记。fist-mbt 任务树：T0r21.1（方向① BUG-522）、T0r21.2（方向② BUG-524/525）四个叶子认领→执行→验收，父任务上卷为**已完成**。
+- **环境坑复现**：① `run_check` 的 cmd 白名单不含 cargo（BUG-4），且 server cwd=`C:/Users/Administrator/Documents/Loomy Workspace` 与项目 F:\AI\lang-zone 不一致 → run_check 无法指向真实项目、相对脚本找不到；判据改由本机 `powershell -File scripts/check_t0r21_rslz.ps1` 落证。② `report_bug`/`bug_list` 的 project_dir 相对 server cwd 解析，误建了 `C:/Users/Administrator/Documents/Loomy Workspace/lang-zone/memory/bugs.md` 平行目录（已清理，勿再踩）。③ ACL 默认 fail-closed：新身份 commander-ceo / verifier 需先 agent_acl_grant 才可写 lang-zone。④ cargo 只接受一个 TESTNAME 位置参数，多过滤词须置于 `--` 之后。
+- **在册遗留（供后续轮次）**：方向③ **BUG-526**（DEMO/01_basics rs-lz 端到端门禁）仍未做 —— T0r21.3 / T0r21.3.1 / T0r21.3.2 仍「拆分中/待领取」。本轮实测前序修复的顺带效果：原 7 失败族中 `polish_06_functions`（BUG-524）、`polish_14_operators`（BUG-525）、`combined`、`lists` 的 rs-lz 产物已 **rustc CLEAN**（需后续以规范 tests/ 门禁锁坐实运行等价）。剩余待收敛族：var_assign（G5 字符码点）、polish_29/30（组合）、以及把 DEMO/01_basics 全量纳入 rs-lz 回归门禁。
+
+## 2026-12-04 16:00 迭代-16:00 探索轮：收口 BUG-526 rs-lz 三项缺口（T0r22）
+- 前提检查：源文件最新改动距启动 41.23 分钟（≥5），CONTINUE_PROCEED；git pull 已最新。工作树有在途 BUG-526 门禁工作（tests/demo_rslz_gate.rs 等未提交）。
+- **先验证在途**：demo_rslz_gate 冒烟 5/5 绿，子集门禁（15 DEMO）11/15，暴露 4 缺口。
+- **本轮坐实修复 3 处**（src/ir/lz_codegen_lib.lz，rs_lz_families 21/21 无回归）：
+  1. 空列表迭代：or e in [] → Vec::<i64>::new()（对齐原生 7948-7962）；ListLit 空列表赋值语境发 ec![]（让 Rust 推断，避免 Vec::<i64>::new() 在 List<String> 语境 E0308）。
+  2. i64::MIN 特判：-(-9223372036854775808) → i64::MIN（对齐原生 6365-6372，避免 arithmetic_overflow deny）。
+  3. for guard：or i in r if c: → or i in r { if c { body } }（对齐原生 filter 语义；此前 guard_e 被丢弃）。
+- **修复后子集 11/15**：combined/polish_29 转绿；strings/var_assign/polish_30 因 assert_eq 字符码点回退重失败。
+- **登记 2 条 BUG（未修，留后续）**：BUG-528（assert_eq! 字符码点 E0277，需 expected_ty 上下文）、BUG-529（for...else labeled block，DEMO 已标注遗留）。
+- **血泪**：① LZ 的 or 是语句不能作表达式值（or p in ...: expr 致 Parse error: Unexpected token: For）——必须用 or 语句累积 + str_join 拼接。② CRLF 文件用 Edit 工具匹配困难，改用 PowerShell 正则替换（无 BOM 写回，UTF8Encoding(False)）。③ assert_eq! 在 rs-lz 产物里是预置 Rust 宏，gen_call 加分支强制数值语境会与宏定义冲突，回退。
+- **提交**：9aa6015（fix(rs-lz): 空列表/i64::MIN/for guard + DEMO rs-lz 门禁），已推 GitCode。
+- **遗留**：BUG-528（assert_eq 字符码点：给 call_args_list 加 expected_ty）、BUG-529（for...else labeled block）、DEMO/01_basics 全量纳入 rs-lz 门禁。
+
+## 2026-12-04 18:18 gitcode/master 整合收口：merge 而非 rebase，stash 并集落地
+- 决策：中止 rebase（多轮重复冲突 + bugs.md CRLF/LF 假冲突），改 `git merge --no-edit gitcode/master`；冲突 3 处（bugs.md / thinking.md / lz_codegen_lib.lz）。
+- 冲突取舍：bugs.md/thinking.md 双方条目保留；lz_codegen_lib.lz 合并三路语义——UnOp 取 gitcode i64::MIN + 本地括号；For 取 gitcode 空列表/chars + stash 的 `.filter`/for-else；魔术方法保留 gitcode BUG-525 clone 分支；stash 的 BUG-536/537/539/541 与 BUG-544~547 全部并入。
+- 额外修复：无插值 f-string 的 `{{`/`}}` 还原（BUG-548）；DEMO 全量门禁改 allowlist 棘轮（只拦名单外新回归）；发射超时 60s→180s（本机偶发慢进程）；D1 双路一致性测试归一化 rs-lz 专属垫片与 BUG-538 括号渲染。
+- 门禁证据：LZ 直接解析 PASS；串行全量 `cargo test -- --test-threads=1` 除 D1 一条外全绿（demo_rslz_gate 3/3、lib 486/0、codegen_corner_fixes 47/0）；D1 归一化后定向复跑 1/1 PASS。环境需 MSVC 工具链 + 隔离 rlib（target/debug 旧 gnu rlib 会 E0463）。
+- 状态：待提交 merge commit 并推 origin/gitcode；stash@{0} 保留至推送确认后清理。

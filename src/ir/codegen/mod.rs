@@ -327,6 +327,13 @@ pub struct CodeGen {
     /// 调用的 external_add/external_opt 定义在 .lzi 签名中，批测未加载
     /// .lzi 时生成 i64 stub 兜底，保证 rustc 编译通过）
     unknown_extern_fns: std::collections::HashMap<String, usize>,
+    /// `#[embed(tnr)]` 内联转译块的序号（BUG-541）。
+    ///
+    /// 用途：tnr 转译产物自带 `fn main()` 与 `mod tnr_rt` 运行时模板，直接平铺到
+    /// 宿主 crate 根会与 LZ 的 `main` 撞名（E0428）。首块（0）原样输出，后续块据此
+    /// 给 `main` 加序号、并跳过重复的运行时模板。
+    #[allow(dead_code)]
+    tnr_embed_seq: usize,
     /// struct 字段信息：struct_name → [(field_name, field_type)]，用于 __new__ 补齐默认字段
     /// struct 字段信息（供 __new__ 补齐默认字段）
     struct_fields_info: std::collections::HashMap<String, Vec<(String, IrType)>>,
@@ -600,6 +607,7 @@ impl CodeGen {
             unbound_fstring_vars: std::collections::HashSet::new(),
             fn_returns: std::collections::HashMap::new(),
             unknown_extern_fns: std::collections::HashMap::new(),
+            tnr_embed_seq: 0,
             bridge_registry: None,
             embed_modules: std::collections::HashSet::new(),
             embed_targets: Vec::new(),
@@ -975,6 +983,24 @@ impl CodeGen {
             self.unknown_extern_fns.remove(name.as_str());
             if let Some(ty) = ty {
                 self.fn_returns.insert(name, ty);
+            }
+        }
+
+        // BUG-541：`#[embed(tnr)]` 内联转译块同一条口径 —— tnr 源里的顶层函数在转译
+        // 产物里是 crate 根的**真定义**，而兜底桩在 header 阶段（decl 生成之前）就已写入
+        // 产物顶部；桩是本地定义，优先于一切，会**遮住**真函数 ⇒ LZ 调用静默拿 i64::MAX。
+        // 所以摘桩必须发生在这里，而不是 gen_embed_tnr 里（那时桩早已落盘）。
+        //
+        // 只在 `tnr-embed` 启用时摘：未启用的构建里 tnr 产物是整段注释、函数根本不存在，
+        // 此时保留桩维持既有语料口径（阶段 4 的 ExpectedFail 统计不因构建开关漂移）。
+        #[cfg(feature = "tnr-embed")]
+        for item in &module.items {
+            if let crate::ir::node::Item::EmbedBlock { lang, src, .. } = item {
+                if lang == "tnr" {
+                    for name in decl_gen::tnr_top_fn_names(src) {
+                        self.unknown_extern_fns.remove(name.as_str());
+                    }
+                }
             }
         }
 

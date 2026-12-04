@@ -289,7 +289,12 @@ impl CodeGen {
         self.emit_line("    pub fn ok(lang: &str, ptr: usize) -> Self { Self { lang: lang.to_string(), ptr, err: None } }");
         self.emit_line("    pub fn fail(lang: &str, msg: &str) -> Self { Self { lang: lang.to_string(), ptr: 0, err: Some(msg.to_string()) } }");
         self.emit_line("    pub fn is_err(&self) -> bool { self.err.is_some() || self.ptr == 0 }");
-        self.emit_line("    pub fn err_msg(&self) -> Option<&str> { self.err.as_deref() }");
+        // BUG-540：LZ 侧把 `err_msg()` 当 `str` 用（len / 拼接 / 与字面量比较），
+        // 生成 `Option<&str>` 会在**类型层就爆**（`E0624 method len is private`，
+        // 因为 Option 上没有 LZ 期望的 str 方法）。桥接层语义上"无错误 = 空消息"
+        // 足够表意，故直接返回 `&str`（空串代表无错误）——调用方 `is_err()`
+        // 判存在、`len(err_msg()) > 0` 判非空，两种写法都自洽。
+        self.emit_line("    pub fn err_msg(&self) -> &str { self.err.as_deref().unwrap_or(\"\") }");
         self.emit_line("}");
         // 分发器：extern 入口经此调用（缺失实现 → 可定位诊断，不静默）
         self.emit_line(

@@ -673,16 +673,47 @@ pub(crate) fn self_field_is_mutated(stmts: &[AstStmt]) -> bool {
     false
 }
 
+/// 只读（不改 receiver 内部状态）方法名白名单 —— BUG-543。
+///
+/// `self.field.method()` 只有在 method 会写字段时才需要把 self 升格成
+/// `&mut self`。读类方法（len / is_empty / get / keys ...）若也升格，duck 与
+/// trait impl 里以 `&self` 接收者转调（`Bucket::len(self)`）就会 E0308。
+/// 名单**外**的名字一律仍按变异处理，保证 push/append/insert 语义不被误放行。
+fn is_readonly_method(method: &str) -> bool {
+    matches!(
+        method,
+        // 容器读取族
+        "len" | "is_empty" | "get" | "first" | "last" | "peek" | "front" | "back"
+            | "keys" | "values" | "items" | "contains" | "contains_key" | "index"
+            | "count" | "iter" | "find" | "rfind"
+        // 字符串/基本值读取族
+            | "to_string" | "to_str" | "clone" | "join" | "split" | "strip" | "trim"
+            | "upper" | "lower" | "startswith" | "endswith" | "format" | "replace"
+            | "chars" | "bytes" | "parse"
+        // 魔术只读方法
+            | "__len__" | "__getitem__" | "__contains__" | "__str__" | "__repr__"
+            | "__eq__" | "__ne__" | "__lt__" | "__le__" | "__gt__" | "__ge__"
+            | "__hash__" | "__iter__"
+    )
+}
+
 /// 判断表达式是否是对 `self.<field>` 的可变操作（方法调用/索引赋值）。
 /// 与 self_field_is_mutated 配合，覆盖 `self.items.append(v)`、`self.count += 1` 等
 /// 未写成显式 Assign 的变更方式（否则 push/pop 等方法被推断 &self → E0596）。
 fn self_expr_mutates_field(e: &AstExpr) -> bool {
     match e {
         // `self.items.append(v)`：方法调用在 self 字段 receiver 上
-        AstExpr::MethodCall { receiver, .. } => {
+        AstExpr::MethodCall { receiver, method, .. } => {
             if let AstExpr::FieldAccess { receiver: base, .. } = &**receiver {
                 if let AstExpr::Ident(name) = &**base {
-                    return name == "self" || name == "self_";
+                    // BUG-543：不是"凡是 self.field 上的方法调用都变异"。
+                    // `self.items.len()` / `self.n.is_empty()` 这类**只读**方法
+                    // 若也判成变异，签名会被推成 `&mut self`，而 duck/trait impl
+                    // 里以 `&self` 接收后转调（`Bucket::len(self)`）即 E0308。
+                    // 只读方法按名单放行，名单外仍按变异处理（保守，不漏 push/append）。
+                    if name == "self" || name == "self_" {
+                        return !is_readonly_method(method);
+                    }
                 }
             }
             false

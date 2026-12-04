@@ -644,11 +644,11 @@
 ## BUG-260 [2026-10-17T05:20:00+08:00] [high] FIXED
 - note: FIXED（rust 后端 2026-10-17，convert_stmt.rs + stmt_gen.rs）：BST 例子编译失败（mut root = None 后
 oot = insert(...) 的类型传播缺口）
-- summary: TEMP/marvis-probe/bst.lz（mut root = None + 
+- summary: TEMP/marvis-probe/bst.lz（mut root = None +
 oot = insert(root, 5) + &mut TreeNode 递归）生成产物 rustc 编译失败：E0308（root 类型 Option<i64> vs insert 返回 TreeNode<T>）、E0596（root 非 mut）、E0507（move out of shared ref）、E0614（TreeNode 不可 deref）。
 - detail: 根因 4 处共享类型落地/借用缺口：
-  1. convert_stmt.rs Let 分支：lock_ctx.add_var(name, ir_ty) 无条件覆盖变量类型，mut x = None 后 x = f(...) 时 f 返回 T 被写成裸 T（丢掉 Option 包裹），且变量首次声明时未用新类型登记（mut cfg = Cfg(n:10) 后 cfg 仍 Any）。
-  2. infer.rs infer_expr_type：struct 构造 Counter(n:10) 之前被误判为 Any（缺少 is_struct 检查），导致 codegen 无法识别自定义 struct 的 remove/get 方法（s usize 误转）。
+  1. convert_stmt.rs Let 分支：<BS>lock_ctx.add_var(name, ir_ty) 无条件覆盖变量类型，mut x = None 后 x = f(...) 时 f 返回 T 被写成裸 T（丢掉 Option 包裹），且变量首次声明时未用新类型登记（mut cfg = Cfg(n:10) 后 cfg 仍 Any）。
+  2. infer.rs infer_expr_type：struct 构造 Counter(n:10) 之前被误判为 Any（缺少 is_struct 检查），导致 codegen 无法识别自定义 struct 的 remove/get 方法（<BEL>s usize 误转）。
   3. stmt_gen.rs Let 分支的 Some(...) 包装：无条件把 RHS 包进 Some(...)（只要值类型非 Option/Any/Unit 且非 None），未检查变量声明类型；c = c.inc()（c 是 Counter）被生成成 c = Some(c.inc()) → E0308。
   4. 	ypes_emit.rs gen_none_ref：(**__b).clone() 应改为 (*__b).clone()（双 deref 越界）。
 - 修复：
@@ -771,8 +771,8 @@ oot = insert(root, 5) + &mut TreeNode 递归）生成产物 rustc 编译失败�
 - note: FIXED（rust 后端 2026-10-19，extended_check.rs Binary 臂补 Bool 拦截 + 比较链豁免）：	rue + 1 等 Bool 参与算术/位/序运算不被 LZ 类型检查拦截，产出坏 Rust（E0369）
 - summary: let b = true; print(b + 1) 在 LZ 阶段无诊断，codegen 直出 println!("{:?}", b + 1i64);（b: bool）→ rustc E0369 no implementation for bool + {integer}（TEMP/probe/bool_plus_int.lz 实测 RUSTC_FAIL exit=1）。与 BUG-269 Option 家族同源，但 Binary 臂只拦 Result/Option/str_plus_int，漏了 Bool。
 - detail: 标量运算合法族在 LZ 中应为——数字↔数字（Int/F64）、字符串↔字符串（Add 拼接，另有 codegen 特殊路径 format! 兜底 str+int，见 str_plus_int 检查）、列表↔列表（Add 拼接，__cat extend）。Bool 参与任一算术/位/序运算都无合法语义。同族另两例（本轮未修，见下）：d + {"b": 2}（dict+dict）、[1,2] + 1（list+int）、{1,2}+{2,3}（set+set）都 E0369，但 dict/set/list 与 perf 优化器（d = d + {i:i} 重写为 d.insert(i,i)，tests/perf_opt_gates.rs L1086-1095）纠缠，Blanket 拦截会误伤 d = d + {i:i} 累加器，故本轮只收 Bool 这个零纠缠、零语料的干净缺口。
-- 修复：Binary 臂在 option_in_scalar_op 之后补 ool_in_scalar_op——在算术/位/序比较（Add/Sub/Mul/Div/Mod/Pow/BitAnd/BitOr/BitXor/Shl/Shr/Lt/Gt/Le/Ge，Eq/Ne 放行保护 ool == bool）内，任一侧 IR 类型为 Bool 即报错。任一侧 queer（Any/Generic/Never/Self_/Ext/Duck/Unit）放行。
-- **比较链豁免（本 bug 的最大风险点）**：1 < 5 < 10 被解析器左结合成 (1<5) < 10（lhs 为 bool），codegen 在 xpr_gen.rs L5460-5484 才分解成 (1<5) && (5<10)。extended_check 跑在 codegen 之前，若直接报 Bool 错误会破坏 DEMO/13_operators/precedence.lz 与 CY/TESTS/15_feature_matrix/precedence.lz（实测前者触发 cy_l1_transpile_all_corpus FAILED）。故 Bool 检查加链式豁免：外层 op 为比较 且 lhs 是另一个比较 Binary 时放行（视为合法比较链）。
+- 修复：Binary 臂在 option_in_scalar_op 之后补 <BS>ool_in_scalar_op——在算术/位/序比较（Add/Sub/Mul/Div/Mod/Pow/BitAnd/BitOr/BitXor/Shl/Shr/Lt/Gt/Le/Ge，Eq/Ne 放行保护 <BS>ool == bool）内，任一侧 IR 类型为 Bool 即报错。任一侧 queer（Any/Generic/Never/Self_/Ext/Duck/Unit）放行。
+- **比较链豁免（本 bug 的最大风险点）**：1 < 5 < 10 被解析器左结合成 (1<5) < 10（lhs 为 bool），codegen 在 <ESC>xpr_gen.rs L5460-5484 才分解成 (1<5) && (5<10)。extended_check 跑在 codegen 之前，若直接报 Bool 错误会破坏 DEMO/13_operators/precedence.lz 与 CY/TESTS/15_feature_matrix/precedence.lz（实测前者触发 cy_l1_transpile_all_corpus FAILED）。故 Bool 检查加链式豁免：外层 op 为比较 且 lhs 是另一个比较 Binary 时放行（视为合法比较链）。
 - 判据：TEMP/probe/bool_plus_int.lz 修复前 EMIT 无诊断 → rustc E0369；修复后 LZ 直接报 IR build error: Bool 值不能直接参与运算（exit=1，不产出 .rs）。	rue < 5（非链）同样拦截；1 < 5 < 10 编译运行输出 	rue（回归 	ests/codegen_corner_fixes.rs::bool_in_scalar_op_is_clean_lz_type_error，含 f64+int=3.5 / str+str 拼接 / list+list 拼接合法形态回归）。
 - 回归面：全量 cargo test -j 1 零失败（含 demo_codegen_compile 441 passed + cy_l1_transpile_all_corpus 通过——后者在本修复前因 precedence.lz 触发 Bool 拦截而 FAILED，已回绿）。
 - repro: powershell -File TEMP/lzrun.ps1 TEMP/probe/bool_plus_int.lz
@@ -790,9 +790,9 @@ oot = insert(root, 5) + &mut TreeNode 递归）生成产物 rustc 编译失败�
   ① **both_opt_arith**：BUG-269 的「两侧皆 Option 放行」过宽——仅比较（Lt/Gt/Le/Ge）与 Eq/Ne 应放行（Option 实现 PartialOrd/PartialEq），算术（Add/Sub/Mul/Div/Mod/Pow）与位/移位（BitAnd/BitOr/BitXor/Shl/Shr）两侧皆 Option 仍应拒。
   ② **f64_bit_shift**：位/移位运算任一侧为 F64 → 拒（浮点无位语义）。
   ③ **str_cmp_cross**：序比较（Lt/Gt/Le/Ge）两侧字符串性不同（is_str_ty(lt) != is_str_ty(rt)）→ 拒。注意 s[i] != "-" 是 Eq（不在 scalar_op），不受影响。
-  ④ **bool_eq_cross**（新增独立块）：Eq/Ne 两侧 Bool 性不同 → 拒。保护 ool == bool。
+  ④ **bool_eq_cross**（新增独立块）：Eq/Ne 两侧 Bool 性不同 → 拒。保护 <BS>ool == bool。
 - 已知未修：None + 1 → LzAdd::__add__(None, 1i64) → E0369。None 字面量在 infer_expr_type 落 IrType::Any（infer.rs L21「None 类型取决于上下文」），Any 属 queer 被全部放行。需单独把 NoneLit 语境化或对 None 参与算术/位显式拒，风险高，暂记待评。
-- 合法形态回归：Option<Lt>Option（[1,2].first() < [3,4].first() → true）、list < list、ool == bool、64 + int 均不受影响。
+- 合法形态回归：Option<Lt>Option（[1,2].first() < [3,4].first() → true）、list < list、<BS>ool == bool、<FF>64 + int 均不受影响。
 - 判据：	ests/codegen_corner_fixes.rs::scalar_op_type_family_cross_is_clean_lz_type_error（4 拒 + 4 合法形态锁定）。
 - 回归面：全量 cargo test -j 1 零失败（含 demo_codegen_compile 441 passed + cy_l1_transpile_all_corpus 通过；codegen_corner_fixes 20 passed）。
 - repro: powershell -File TEMP/lzrun.ps1 TEMP/probe/sweep2/opt_mul_opt.lz（及 f64_shl_int / str_lt_int / bool_eq_int）
@@ -805,7 +805,7 @@ oot = insert(root, 5) + &mut TreeNode 递归）生成产物 rustc 编译失败�
 - 修复（已落码未验证——build 因宿主内存耗尽 os error 1455 暂不可跑）：Binary 臂在 lopt != ropt 之前插入 none_in_arith_bit 检查——op 为算术（Add/Sub/Mul/Div/Mod/Pow）或位/移位（BitAnd/BitOr/BitXor/Shl/Shr）且任一操作数是 AstExpr::NoneLit 时报「None 值不能直接参与算术/位运算（None 是 Option 的值，需先给类型与解包）」。比较与 Eq/Ne 不拦（放行 x == None）。
 - 判据：TEMP/probe/sweep2/none_plus_int.lz 修复后应 LZ 报错不再产出 .rs；TEMP/probe/sweep2/none_eq.lz（x == None + None == None）应继续编译运行。
 - 回归面：待跑全量 cargo test -j 1（含 demo_codegen_compile 441 passed + cy_l1_transpile_all_corpus + codegen_corner_fixes 20 passed 单线程）。
-- 环境备注：本轮全量测试多次 link.exe 0xc000012d / 
+- 环境备注：本轮全量测试多次 link.exe 0xc000012d /
 ustc STATUS_STACK_BUFFER_OVERRUN / os error 1455 页面文件太小，系宿主物理内存耗尽（FreePhysicalMemory 一度 2-3 MB），非语义回归；codegen_corner_fixes --test-threads=1 单线程 20/20 通过证明语义无回归。
 - repro: powershell -File TEMP/lzrun.ps1 TEMP/probe/sweep2/none_plus_int.lz
 - reported_by: fist-agent（lz-combo-r2 组合轮）
@@ -814,7 +814,7 @@ ustc STATUS_STACK_BUFFER_OVERRUN / os error 1455 页面文件太小，系宿主�
 - note: FIXED（codegen expr_gen，None 比较短路）：None == None 直出无类型标注的比较 → rustc E0282
 - summary: print(None == None) 生成 println!("{:?}", None == None);，rustc 报 E0282（type annotations needed）——TEMP/probe/sweep2/none_eq.lz 实测 RUSTC_FAIL exit=1。
 - detail: x == None（x 为有类型 Option）被 codegen 正确路由为 x.is_none()（expr_gen 已有 None 相等特判），但两侧都是裸 None 时无上下文定类型，codegen 未注入 Option::<T>::None 标注。属 codegen 侧类型上下文缺失，与 extended_check 标量运算族拦截（BUG-269~273）不同族。
-- 判据：TEMP/probe/sweep2/none_eq.lz 应编译运行（打印 alse 与 	rue）；x == None 形态已正常（[1].first() == None 走 is_none()）。
+- 判据：TEMP/probe/sweep2/none_eq.lz 应编译运行（打印 <FF>alse 与 	rue）；x == None 形态已正常（[1].first() == None 走 is_none()）。
 - 回归面：0 语料命中（语料库未见 None == None），不影响现有门。
 - repro: powershell -File TEMP/lzrun.ps1 TEMP/probe/sweep2/none_eq.lz
 - reported_by: fist-agent（lz-combo-r2 组合轮，None 算术拦截修复验证时顺带发现）
@@ -833,10 +833,10 @@ ustc STATUS_STACK_BUFFER_OVERRUN / os error 1455 页面文件太小，系宿主�
 - note: FIXED（filter 闭包参数 & 模式）：裸 Vec .filter(\|x\| => x > 2) 生成 \|x\| { x > 2i64 }（filter 闭包参数是 &Item）→ rustc E0308
 
 ## BUG-280 [2026-10-19T10:38:00+08:00] [medium] FIXED
-- note: FIXED（裸 Vec 无 reduce 方法）：.reduce(\|acc, x\| => acc + x, 0) 生成 .reduce(move \|acc, x\| {...}, 0i64) → rustc E0599（Vec 无 reduce）。Rust 归约是 Iterator::fold(init, closure)，加方法路由
+- note: FIXED（裸 Vec 无 reduce 方法）：<BEL>.reduce(\|acc, x\| => acc + x, 0) 生成 <BEL>.reduce(move \|acc, x\| {...}, 0i64) → rustc E0599（Vec 无 reduce）。Rust 归约是 Iterator::fold(init, closure)，加方法路由
 educe(closure, init) → ({}).into_iter().fold({}, {})。
 ## BUG-281 [2026-10-19T10:38:00+08:00] [medium] FIXED
-- note: FIXED（Vec 无 enumerate）：方法 .enumerate() → .enumerate() E0599；自由函数 numerate(a) → (a).iter().enumerate() 产出 Enumerate<Iter<&String>> 迭代器（[0] → E0608）。修法：方法形式走 into_iter().enumerate().map(\|(i,x)\| (i as i64, x)).collect()；自由函数同样补 .collect()；infer.rs 登记 numerate → List<Tuple(Int, T)>。
+- note: FIXED（Vec 无 enumerate）：方法 <BEL>.enumerate() → <BEL>.enumerate() E0599；自由函数 <ESC>numerate(a) → (a).iter().enumerate() 产出 Enumerate<Iter<&String>> 迭代器（<BS>[0] → E0608）。修法：方法形式走 into_iter().enumerate().map(\|(i,x)\| (i as i64, x)).collect()；自由函数同样补 .collect()；infer.rs 登记 <ESC>numerate → List<Tuple(Int, T)>。
 ## BUG-282 [2026-10-19T10:49:00+08:00] [medium] FIXED
 - note: FIXED（元组索引后字段 move）：let s = b[0][1]（b: List[(int, str)]）生成 let s: String = b[0].1; → rustc E0507（从借用里 move String，Vec 索引返回 &T）。修法：IndexGet 元组分支在 base 是 IndexGet 且字段非 Copy 时追加 .clone()，新增 is_copy_ty 辅助（Int/Int128/F64/Bool/Unit/usize/u8/i8/char 为 Copy）。
 
@@ -1065,7 +1065,7 @@ test_functions、coverage、ir-edge-boundary-values）——逐一在 withfix �
 - src/ir/codegen/expr_gen.rs Lambda arm：闭包一律不继承父 raises，除非其返回类型显式注解为 Result
   let closure_body_raises = match &ret_ty { Some(rt) => !matches!(rt, IrType::Result{..}), None => true };
   闭包语法无 raises 注解，含 raise 的闭包应在非 raises 上下文把 raise 编译为 panic! 上抛，
-  而非在闭包内 
+  而非在闭包内
 eturn Err(...)（后者对非 Result 返回类型 → E0308）。
 - src/ir/builder/infer.rs AstExpr::If 分支类型合并：新增 stmt_is_diverging
   （raise/return/break/BreakLabel/continue/pass），then 分支发散时 if 表达式类型改由 else/elif
@@ -1094,7 +1094,7 @@ eturn Err(...)（后者对非 Result 返回类型 → E0308）。
   分派之前拦截「lhs 是 str/list 且 rhs 是 int」：
   · lhs_is_str && rhs_is_int → {{ let __rep: String = ({}).to_string(); let __n = ({}).max(0) as usize;
     __rep.repeat(__n) }}（const &str 无 .repeat() 先 to_string；max(0) 对齐 Python 语义 "ab"*-1 → ""）。
-  · lhs_is_list && rhs_is_int → clone 原值后 or _ in 0..(({}).max(0) as usize) { extend(...) }。
+  · lhs_is_list && rhs_is_int → clone 原值后 <FF>or _ in 0..(({}).max(0) as usize) { extend(...) }。
 锁钉（探针实测，本轮新补 CY/TESTS/05_expressions/operators.lz 追加用例）：
   "ab" * 2 → "abab"；[1,2] * 2 → [1,2,1,2]；[1] * 3 → [1,1,1]；"x" * 0 → ""。
   全件 COMPILED-OK 且实跑输出逐项相符（30 20 true true / abab / [1,2,1,2] / [1,1,1] / <空>）。
@@ -1111,7 +1111,7 @@ eturn Err(...)（后者对非 Result 返回类型 → E0308）。
   「IR build error: None 值不能直接参与算术/位运算（None 是 Option 的值，需先给类型与解包）」
   ，不产出 .rs（不再直出 LzAdd::__add__(None, 1i64) → E0369）。
 - 正向 TEMP/probe/sweep2/none_eq.lz：x == None / None == None → COMPILED-OK，
-  实跑输出 alse / 	rue（Option 的 PartialOrd/PartialEq 合法形态未误伤）。
+  实跑输出 <FF>alse / 	rue（Option 的 PartialOrd/PartialEq 合法形态未误伤）。
 - 实测补充（2026-10-20T14:15:00）：全量 852 文件回归 C_ERRS 66 → 58（净 -8，远超首估 -3），
   新增零回退（NEWLY-BROKEN 空集）。额外转绿的 5 件均为 print/println 裸 None 实参同根因：
   TEMP_mini.lz、TEMP_p42.lz（均实跑输出 None）、div-tools/probes/p11c_macro_deep.lz、
@@ -1120,8 +1120,8 @@ eturn Err(...)（后者对非 Result 返回类型 → E0308）。
 
 ## BUG-341 [2026-10-20T14:50:00+08:00] [low] FIXED
 - summary: let ((a, b), c) = ((1, 2), 3) 解析报 "Expected variable name in destructuring, got LParen"（src/parser/stmt.rs L1325-1358 的 tuple 解构解析器只接受 Ident/Underscore/RParen，遇 LParen 即错）。同类：let ((p,q),(r,s)) = ((1,2),(3,4))、match t { (x, y) => ... } 元组模式（后者报 "Expected field name in struct ctor"）。
-- detail: 现状扁平解构 let (a, b) = (1, 2)、let (a, b) = ((1,2),(3,4)) 正常工作（前者输出 1/2，后者 =(1,2) =(3,4)）。嵌套必须靠中间变量：let (p, q) = t; let (a, b) = p; let (c, d) = q;（实测 OK，输出 10）。元组索引 	.0 工作正常（输出 1/a/2.5）。
-- 修复方向（未实施）：把 Stmt::LetTuple { names: Vec<String>, .. } 改为递归 Vec<Pattern> 或做 parser 层扁平化展开（把 ((a,b),c) = ((1,2),3) 改写为 let (a,b) = x.0; let c = x.1;），牵连 convert_stmt.rs L14-57、xtended_check.rs L651、specialize.rs L1216、capture.rs L347、semantic_check.rs L1075、comptime/eval.rs L426 六处。
+- detail: 现状扁平解构 let (a, b) = (1, 2)、let (a, b) = ((1,2),(3,4)) 正常工作（前者输出 1/2，后者 <BEL>=(1,2) <BS>=(3,4)）。嵌套必须靠中间变量：let (p, q) = t; let (a, b) = p; let (c, d) = q;（实测 OK，输出 10）。元组索引 	.0 工作正常（输出 1/a/2.5）。
+- 修复方向（未实施）：把 Stmt::LetTuple { names: Vec<String>, .. } 改为递归 Vec<Pattern> 或做 parser 层扁平化展开（把 ((a,b),c) = ((1,2),3) 改写为 let (a,b) = x.0; let c = x.1;），牵连 convert_stmt.rs L14-57、<ESC>xtended_check.rs L651、specialize.rs L1216、capture.rs L347、semantic_check.rs L1075、comptime/eval.rs L426 六处。
 - 影响面：低（便利性缺口，有中间变量等价写法；Pattern::Tuple 类型本身支持嵌套，只是 let 解构路径不走它）。
 - 判据：TEMP/probe/sweep10/nested_tuple2.lz 修复前 GEN-ERR；修复后应编译运行输出 6。
 - repro: powershell -File TEMP/lzrun.ps1 TEMP/probe/sweep10/nested_tuple2.lz
@@ -1132,7 +1132,7 @@ eturn Err(...)（后者对非 Result 返回类型 → E0308）。
 - evidence: 复查账本判据 TEMP/probe/sweep10/nested_tuple2.lz 同型：新建 TEMP/probe/sweep18/nested_tuple.lz（`let ((a,b),c) = ((1,2),3)`）lz_check 全链路 OK，输出 `1 2 3`，不再报 'Expected variable name in destructuring, got LParen'。元组 match 模式另一半亦 OK：TEMP/probe/sweep18/tuple_match.lz（`match t: (a,b) => a+b`）输出 3。parser 已支持 Pattern::Tuple 递归（src/parser/stmt.rs 嵌套元组解析分支），let 解构路径已打通。
 ## BUG-342 [2026-10-20T15:00:00+08:00] [medium] FIXED
 - note: FIXED：表达式位 {...} 恒解析为集合字面量，无块表达式歧义消解
-- summary: let y = { 42 } 被解析为 SetLit([42]) → Rust HashSet<i64> → y + 1 报 E0369（TEMP/probe/sweep10/block_expr3.lz 实测）。let y = { let a = 1; let b = 2; a + b } 报 "Unexpected token in expression: Let"（lock_expr4.lz 实测）。README L50 声称支持「块表达式」，但 Expr::BlockExpr(Vec<Stmt>) 仅在 ~: 构建块闭包（src/parser/expr.rs L1129）与 comptime: 块（L1149/L1163）处创建；表达式位 Token::LBrace 处理器（L1279-1398）无条件走 字典/集合推导/集合字面量 分支，无消歧到 BlockExpr 的路径。
+- summary: let y = { 42 } 被解析为 SetLit([42]) → Rust HashSet<i64> → y + 1 报 E0369（TEMP/probe/sweep10/block_expr3.lz 实测）。let y = { let a = 1; let b = 2; a + b } 报 "Unexpected token in expression: Let"（<BS>lock_expr4.lz 实测）。README L50 声称支持「块表达式」，但 Expr::BlockExpr(Vec<Stmt>) 仅在 ~: 构建块闭包（src/parser/expr.rs L1129）与 comptime: 块（L1149/L1163）处创建；表达式位 Token::LBrace 处理器（L1279-1398）无条件走 字典/集合推导/集合字面量 分支，无消歧到 BlockExpr 的路径。
 - detail: 歧义本质：{42} 既是集合字面量也是单表达式块。现行取舍把 {expr} 恒当集合（对含语句的 {let...} 则报错而非回退），导致「块表达式」承诺落空。修法：在 L1285 let first = self.parse_expr()? 之前插入消歧——若 { 后首 token 是语句关键词（Let/Return/If/For/While/Match/Raise/Assert/Yield/Break/Continue/Defer/Pass 等），或首 token 是 Newline/Indent，改走 self.parse_block() 生成 Expr::BlockExpr；否则维持集合/字典分支。改动点限于 src/parser/expr.rs 的 LBrace 分支（约 20 行），风险可控，但需确认现有集合/字典字面量语料（CY/TESTS 大量 {1,2,3}）不回归。
 - 影响面：中（便利性缺口 + 类型混淆，但语料未触达——语料里 {...} 均为集合/字典字面量）。
 - 判据：TEMP/probe/sweep10/block_expr3.lz 修复前 E0369；修复后应编译运行输出 43。
@@ -1143,10 +1143,10 @@ eturn Err(...)（后者对非 Result 返回类型 → E0308）。
 ## BUG-343 [2026-10-20T15:05:00+08:00] [low] FIXED
 - note: FIXED：struct 字段 mut 前缀不被解析（parser 未识别 Token::Mut 作字段修饰符）
 - summary: struct Counter = mut count: int 报 "Expected Eq, got Newline at pos 10"。src/parser/parser.rs L2333 的字段解析只接受 Token::Ident | MagicMethod | True | False，Token::Mut 落入 _ => break 分支（L2402），mut 被留在 token 流中导致后续 = 期望失败。
-- detail: let mut x = ...（语句位）正常工作；struct 字段位未接 mut。修法：在 L2333 分支前加 Token::Mut => { self.advance(); <现有字段解析逻辑> }，并把 mut 标记存到 Field（src/ast/decl.rs L178 无 is_mut 字段，需新增）或暂忽略（字段可变性由 
-ef self 方法决定，语料中无 mut 字段用法，impl_block.lz 通过 
+- detail: let mut x = ...（语句位）正常工作；struct 字段位未接 mut。修法：在 L2333 分支前加 Token::Mut => { self.advance(); <现有字段解析逻辑> }，并把 mut 标记存到 Field（src/ast/decl.rs L178 无 is_mut 字段，需新增）或暂忽略（字段可变性由
+ef self 方法决定，语料中无 mut 字段用法，impl_block.lz 通过
 ef self + 字段赋值即实现可变）。
-- 影响面：低（语料零命中，所有 struct 字段默认不可变 + 
+- 影响面：低（语料零命中，所有 struct 字段默认不可变 +
 ef self 即可；Counter 模式用 let mut c = Counter(count: 0); c.inc() 亦可行）。
 - 判据：TEMP/probe/sweep10/counter_mut.lz 修复前 GEN-ERR；修复后应编译。
 - repro: powershell -File TEMP/lzrun.ps1 TEMP/probe/sweep10/counter_mut.lz
@@ -1155,15 +1155,15 @@ ef self 即可；Counter 模式用 let mut c = Counter(count: 0); c.inc() 亦可
 
 ## BUG-344 [2026-10-20T15:50:00+08:00] [medium] FIXED
 - note: FIXED：enum 变体索引魔法字段 _variant 未实现（自测语料 test_struct.lz 恒 C-ERR）
-- summary: let c = Color.Red; assert c._variant == 0 生成 Rust ssert_eq!(c._variant, 0i64) 但生成的 pub enum Color { ... } 无 _variant 字段 → rustc E0609。src/ir/codegen/*.rs 中 grep _variant 零命中（仅有 num_variants/num_variant_fields 元数据），ExprKind::FieldAccess 生成 c._variant 时不校验字段存在性也不提供魔法索引。
+- summary: let c = Color.Red; assert c._variant == 0 生成 Rust <BEL>ssert_eq!(c._variant, 0i64) 但生成的 pub enum Color { ... } 无 _variant 字段 → rustc E0609。src/ir/codegen/*.rs 中 grep _variant 零命中（仅有 <ESC>num_variants/<ESC>num_variant_fields 元数据），ExprKind::FieldAccess 生成 c._variant 时不校验字段存在性也不提供魔法索引。
 - detail: 该用法仅出现在 CY/TESTS/99_self_test/test_struct.lz（git blame 确认自 318fbd8 feat: complete 99_spec - 38/38 files compile 即含 _variant 断言，但编译通过承诺失实）。移除三行 _variant 断言后 test_struct.lz 完整编译运行（TEMP/probe/sweep10/test_struct_novariant.lz 实测 OK）。语料其余文件无 _variant 用法。
-- 修法方向（未实施）：在 codegen 的 FieldAccess 分支对枚举接收者提供魔法字段 _variant（映射 Rust 的 s i64 或生成一个 n _variant(&self) -> i64）。或改语料删除该断言（若判定为非文档化特性）。
+- 修法方向（未实施）：在 codegen 的 FieldAccess 分支对枚举接收者提供魔法字段 _variant（映射 Rust 的 <BEL>s i64 或生成一个 <FF>n _variant(&self) -> i64）。或改语料删除该断言（若判定为非文档化特性）。
 - 影响面：中（仅 1 个测试文件触发，但暴露「枚举不可判等/不可索引变体」这一表达力缺口；match 模式匹配可用作替代）。
 - 判据：CY/TESTS/99_self_test/test_struct.lz 修复前 C-ERR E0609；修复后应编译运行且所有 assert 通过。
 - repro: powershell -File TEMP/lzrun.ps1 CY/TESTS/99_self_test/test_struct.lz
 - reported_by: fist-agent（lz-combo-r10 组合轮）
 
-- **FIXED(2026-10-20T16:10:00+08:00)**: 两处改动——① src/ir/codegen/mod.rs 新增 num_variant_order: HashMap<String, Vec<String>>（按声明顺序收集变体名），在 generate() 预扫描循环 L787-817 填充，并在子 CodeGen 克隆处（expr_gen.rs 3 处 / decl_gen.rs 1 处）同步；② src/ir/codegen/expr_gen.rs FieldAccess 分支（L4904 后）对 ield == "_variant" 且 base.ty 为 Named{path,..} 时生成 match base { Enum::V => i, ... }（变体带字段时生成 Enum::V(_, ...)）；③ src/ir/builder/infer.rs FieldAccess 推断加 dotted 枚举变体分支：Color.Red 若 field 在 ctx.enum_variants 且反查 enum_name 匹配则返回 Named{path: enum_name}，使 let c = Color.Red 的 let 绑定类型从 Any 变为枚举类型。实测 CY/TESTS/99_self_test/test_struct.lz 编译运行通过（输出 ✅ 所有数据结构测试通过），TEMP/probe/sweep10/variant_index.lz 裸变体 _variant 索引输出   | 1 | 2。
+- **FIXED(2026-10-20T16:10:00+08:00)**: 两处改动——① src/ir/codegen/mod.rs 新增 <ESC>num_variant_order: HashMap<String, Vec<String>>（按声明顺序收集变体名），在 generate() 预扫描循环 L787-817 填充，并在子 CodeGen 克隆处（expr_gen.rs 3 处 / decl_gen.rs 1 处）同步；② src/ir/codegen/expr_gen.rs FieldAccess 分支（L4904 后）对 <FF>ield == "_variant" 且 base.ty 为 Named{path,..} 时生成 match base { Enum::V => i, ... }（变体带字段时生成 Enum::V(_, ...)）；③ src/ir/builder/infer.rs FieldAccess 推断加 dotted 枚举变体分支：Color.Red 若 field 在 ctx.enum_variants 且反查 enum_name 匹配则返回 Named{path: enum_name}，使 let c = Color.Red 的 let 绑定类型从 Any 变为枚举类型。实测 CY/TESTS/99_self_test/test_struct.lz 编译运行通过（输出 ✅ 所有数据结构测试通过），TEMP/probe/sweep10/variant_index.lz 裸变体 _variant 索引输出 <NUL> | 1 | 2。
 
 - **FIXED(2026-10-20T16:22:00+08:00)**: src/parser/expr.rs 两处改动——① parse_expr 的 LBrace 分支前加块表达式判定：首 token 为语句关键字（Let/Mut/Ref/Const/Owned/Return/Yield/For/While/Match/Raise/Assert/Defer/Break/Continue/Try/Block/Newline）时路由到 parse_brace_block_expr，而非字典/集合字面量；② 新增 parse_brace_block_expr trait 方法：消费 { 后按分号/换行分隔解析语句序列，遇 RBrace/Dedent/Eof 结束，最后一条语句作为块值（Expr::BlockExpr(stmts)）。实测：{ let a = 1; let b = 2; a + b } → 3；多行 {\n let a = 10\n let b = 20\n a * b\n} → 200；回归 {1, 2, 3} 集合字面量与 {"a": 1} 字典字面量均照常工作。
 
@@ -1312,12 +1312,12 @@ ef self 即可；Counter 模式用 let mut c = Counter(count: 0); c.inc() 亦可
 
 - **severity**: high
 - **status**: OPEN
-- **summary**: struct_destruct.lz 用普通 struct struct Pair(a: int, b: int) 做解构 let Pair(x, y) = Pair(1, 2)，parser 层把结构体解构糖化为 .__unapply__() 调用（复用元组解构机制），但 __unapply__ 只为 case struct 合成 → 普通 struct 生成 .__unapply__() → rror[E0599]: no method named __unapply__
+- **summary**: struct_destruct.lz 用普通 struct struct Pair(a: int, b: int) 做解构 let Pair(x, y) = Pair(1, 2)，parser 层把结构体解构糖化为 .__unapply__() 调用（复用元组解构机制），但 __unapply__ 只为 case struct 合成 → 普通 struct 生成 .__unapply__() → <ESC>rror[E0599]: no method named __unapply__
 - **detail**: parser/stmt.rs L449-465 对 struct 解构无条件生成 Expr::MethodCall{method:"__unapply__"}；convert_decl.rs convert_struct 只在 s.is_case || @case 装饰器时合成 synth_unapply。修法：convert_decl 对「带字段且非递归且无用户同名方法」的普通 struct 也合成 __unapply__。递归 struct 必须跳过——其递归字段在 codegen 层 Box 包装（Option<Box<Node>>），而 synth_unapply 返回类型用 AST 字段类型（Option<Node>）→ E0308（case struct 同病）。新增 struct_is_recursive() 判断（Ty_refs 递归查 Named 名）。
 - commit: a1aa413（重映射自 add2a3f）
 
 ### FIXED(2026-10-20 / BUG-360)
-- convert_decl.rs convert_struct：扩展 
+- convert_decl.rs convert_struct：扩展
 eeds_unapply 条件，对非递归带字段普通 struct 合成 __unapply__；新增 struct_is_recursive() helper（递归检查 AST Type 是否引用自身名）。
 - 回归：sweep15 gate 114→115（新增 case_recursive.lz 探针），OK 86→87（struct_destruct 转 OK），FAIL 恒 28，recursive_struct 未回归。
 
@@ -1873,7 +1873,7 @@ impl Point { fn __unapply__(&self) -> (f64, f64) { return (self.x.clone(), self.
 遗留：枚举变体仍按元组变体 `Blue(i64, String)` 生成（原生为具名字段变体 `Blue { f, g }`），因 Item.EnumDef 仅携带字段类型、丢失字段名；对仅构造不取字段的程序可正常编译运行，字段访问 `c.f` 的缺口另立条目跟进。
 回归：cargo test --test-threads=1 gate 135/135、lib 463/463、34 集成套件全绿。
 ## BUG-406 [2026-10-21T14:04:59Z] [high] FIXED
-- summary: BUG-406 rs-lz Stmt.Match 分支体末尾 ExprStmt 被渲染成 
+- summary: BUG-406 rs-lz Stmt.Match 分支体末尾 ExprStmt 被渲染成
 eturn println!(...)，使所在函数提前 return、跳过 match 之后语句。复现 TEMP/probe/sweep18/p_match.lz：原生打印 1、2 两行，rs-lz 产物只打印 1（_ 分支的 return 提前返回 main，后续 print(2) 不执行）。根因 gen_match_arm→gen_block→gen_body(is_main=false) 把分支体末语句视为函数尾（is_tail&&!is_main→return）；原生把语句 match 渲染为 let _ = match ... {} 且分支内无 return。
 - commit: 378802f（重映射自 37d9191）
 
@@ -3990,7 +3990,8 @@ commit：3f8512e（重映射自 未记）
 - summary: rs-lz **不发射魔法方法的运算符 trait impl**（`__add__`/`__sub__`/`__eq__` 等）—— 自定义类型的 `a + b` 渲染成 `a.__add__(b)`，但 impl 块里没有 `__add__` 方法 ⇒ E0599（identifiers 的 `MyStruct.__add__`）。
 - detail: 原生为每个魔法方法发 `impl std::ops::Add<X> for X { type Output = X; fn add(self, other: X) -> X { ... } }`（`temp/r5/native/identifiers.rs:49` 一带），rs-lz 的 `gen_impl_def` 只发固有 impl 且魔法方法被过滤。影响 DEMO：identifiers、polish_14_operators（`expected Money, found &Money` 同族）、polish_15_magic。
 - 修法方向：在 `gen_impl_def` 之后按魔法方法名补 `impl std::ops::*`（Add/Sub/Mul/Div/Rem + PartialEq/PartialOrd），或在固有 impl 里保留 `__add__` 并让 BinOp 发 `a.__add__(b)`；两条路都要处理 self 形态（`self` vs `&self`）与 `X` 的泛型实参。
-- reported_by: 小拳（2026-11-29 探索轮 T0r27）
+- reported_by: 小拳（2026-11-29 探索轮 T0r27）
+
 
 ## BUG-538 [2026-11-29T12:30:00Z] [medium] FIXED
 - summary: rs-lz 对「负数字面量的一元负号」双重取负 —— 源码 `let neg = -9223372036854775808` 生成 `--9223372036854775808i64`（解析阶段已把 `-` 折进 LitInt），rustc 以 deny 级 lint 报 `this arithmetic operation will overflow`（attempt to negate `i64::MIN`）。DEMO polish_30_edge 命中。
@@ -4009,3 +4010,95 @@ commit：3f8512e（重映射自 未记）
 - summary: rs-lz 的循环累加语义有偏差：DEMO loops.lz 全档运行断言 `left: 15 / right: 6` 失败（exit=101），native 同文件运行通过。
 - detail: 属「类型检查通过但运行结果不同」的静默错值族（最贵的一类）。需按 loops.lz 的具体用例定位（疑似 for-else / range 步长 / 循环变量作用域）。
 - reported_by: 小拳（2026-11-29 探索轮 T0r29）
+
+状态：FIXED
+
+## BUG-522 [2026-11-25T11:48:07Z] [medium] OPEN
+- summary: assert_eq! 混合数值不提升：`assert 1.0 == 1` 生成 `assert_eq!(1.0f64, 1i64)` → E0277/E0308（原生与 rs-lz 两侧同形态；BinOp 的数值提升逻辑不覆盖 `Call(Var("assert_eq!"))` 路径）
+- detail: 发现于 iter-22:00（T0r20 方向①混合数值提升落地时）。原生 oracle expr_gen.rs:6349-6352 的 f64/i128 提升只在 `ExprKind::BinOp` 分支生效；但 `assert a == b` 被 builder 编成 `ExprKind::Call(callee=Var("assert_eq!"), args=[a, b])`（非 BinOp），其两实参各自独立渲染（expr_gen.rs:1098-1146 的 assert_eq! expected_ty 注入只处理 None 字面量，不处理混合数值）⇒ `assert 1.0 == 1` 生成 `assert_eq!(1.0f64, 1i64)`，rustc 报 E0277（no impl PartialEq<i64> for f64）/E0308。实测：`temp/iter2200/nc.lz`（`assert 1.0 == 1` + `assert 1 != 1.5`）经 `--emit=rust` 得 `assert_eq!(1.0f64, 1i64);` 与 `assert!((1i64 as f64) != 1.5f64);`——后者（`!=` 走 BinOp）已被正确提升，证实仅 `==`（assert_eq!）这一路漏。rs-lz 侧同形态（gen_call 的 assert_eq! 走通用调用分支，两实参不提升）。集成回归锁 tests/rs_lz_families.rs::m_num_mixed_promotes_to_f64 已把该形态从样本里剔除（改用原生可编译的 `1.0 == 1.0` / `1.5 != 1`），以守「rs-lz 与原生逐字一致」——**未单侧修 rs-lz**（避免制造新的两侧分叉；正解应两侧同修）。
+- reported_by: 统帅-CEO(iter-22:00 探索轮 T0r20)
+
+## BUG-523 [2026-11-25T11:55:00Z] [medium] OPEN
+- summary: native 无类型注解形参推断为 `()` 而非 `i64`：`def f(x): return x + 1` 生成 `pub fn f(x: ())`，与 BUG-480 的既定期望 `pub fn f(x: i64)` 冲突（iter-16:00 ddce839 引入）
+- detail: 测试 tests/lz_ir_bootstrap.rs::rs_lz_unannotated_param_defaults_i64（BUG-480 回归锁）在 HEAD=5f08826 上**已红**（iter-22:00 纯净 stash 复核坐实：失败信息 `BUG-480：native 未发射 pub fn f(x: i64) -> i64:` / 实际 `pub fn f(x: ()) -> i64`，断言在 native 分支 tests/lz_ir_bootstrap.rs:2333）。根因疑为 iter-16:00 的 BUG-1 修复（commit ddce839「未标注类型高阶函数形参按调用形态推断为 impl Fn」）对**普通函数**的无注解形参 `def f(x)`（非高阶）也做了推断，落成 `()` 而非原生 emit.rs:247 的 `i64`。native 路径 src/ir/codegen/ 未在本轮改动（git diff 为空），故为本轮起点的既有回归。rs-lz 侧同形态（本测试同时断言 rs-lz 产物），需两侧一致修复。修法方向：推断仅在形参确为「按调用形态推断为闭包」时生效，普通未注解形参回落 i64（对齐 emit.rs:247）。
+- reported_by: 统帅-CEO(iter-22:00 探索轮 T0r20)
+
+## BUG-524 [2026-11-25T12:00:00Z] [medium] OPEN
+- summary: rs-lz 返回闭包类型发射与原生不一致：`def make_adder(n: int) -> fn(int) -> int` 在 rs-lz 发 `-> fn(i64) -> i64`（fn 指针），而原生发 `-> Arc<dyn Fn(i64) -> i64 + Send + Sync>` ⇒ rs-lz 产物 `return move |x| x + n;` 报 E0308（expected fn pointer, found closure）
+- detail: 发现于 iter-22:00（T0r20 DEMO rs-lz 端到端抽查）。DEMO/01_basics/polish_06_functions.lz 的 `make_adder` 在 rs-lz 产物 `pub fn make_adder(n: i64) -> fn(i64) -> i64 {`（temp/iter2200/e2e/polish_06_functions.rs:112），真 rustc 报 E0308 expected `fn(i64) -> i64` found closure（:113 `return move |x| x + n;`）；原生同源产物 `DEMO/01_basics/polish_06_functions.rs:112` 为 `-> Arc<dyn Fn(i64) -> i64 + Send + Sync>`（返回闭包需装箱，Rust 闭包非 fn 指针）。**基线坐实**：iter-22:00 纯净 stash 复核（无本轮改动）下 rs-lz 同样发 `-> fn(i64) -> i64` ⇒ 既有缺口，非本轮引入。修法方向：rs-lz 对「返回类型为 IrType.FnType」的形参/返回发射 `Arc<dyn Fn(...) -> ... + Send + Sync>`（对齐原生 decl_gen.rs 的 nested_fn_ret / Arc 装箱口径）。
+- reported_by: 统帅-CEO(iter-22:00 探索轮 T0r20)
+
+## BUG-525 [2026-11-25T12:00:00Z] [medium] OPEN
+- summary: rs-lz 运算符重载引用的值/借用差异：`expected Money, found &Money`（`expected Vec2, found &Vec2`）—— DEMO/01_basics/polish_14_operators.lz rs-lz 产物 E0308
+- detail: 发现于 iter-22:00（T0r20 DEMO rs-lz 端到端抽查）。polish_14_operators.lz 的运算符重载（Money/Vec2 的 `__add__` 等）在 rs-lz 产物里形参按借用（`&Money`）传而操作点按值期望（`Money`）⇒ E0308 mismatched types（expected `Money`, found `&Money` / expected `Vec2`, found `&Vec2`）。原生同源产物可编译（原生对运算符重载接收者做值/借用统一）。rs-lz 侧 gen_expr 的 BinOp/MagicCall 对用户自定义运算符类型的引用处理未对齐原生。**基线坐实**：本轮未碰运算符重载路径（src/ir/codegen/ 零改动），属既有缺口。留待后续轮次收口。
+- reported_by: 统帅-CEO(iter-22:00 探索轮 T0r20)
+
+## BUG-526 [2026-11-25T12:05:00Z] [medium] OPEN
+- summary: DEMO/01_basics rs-lz 端到端未覆盖基线：≥7 个 DEMO 经 `--emit=rs-lz` → rustc 编不过（既有缺口族，本轮 iter-22:00 stash 复核坐实全部 BASE_FAIL）
+- detail: iter-22:00（T0r20）对 DEMO/01_basics 做 rs-lz 全链路抽查（`--emit=rs-lz` → rustc → run），失败集 = {combined, polish_29_combined, polish_30_edge, polish_14_operators, polish_06_functions, lists, var_assign}（BASE_OK=0/BASE_FAIL=7，**无本轮改动**的纯基线复核）。各失败归因（族）：① lists → `expected usize, found i64`（索引 cast，N2 族）；② var_assign → `String == i64`（G5 `s[i]` 码点语境取了 `.to_string()` 而非 `as i64`）；③ combined → `String is not an iterator`；④ polish_14_operators → `expected Money/Vec2, found &Money/&Vec2`（运算符重载引用，见 BUG-525）；⑤ polish_06_functions → 返回闭包 `-> fn(i64) -> i64`（见 BUG-524）；⑥ polish_29/polish_30 同族组合。结论：rs-lz 与原生在**若干基础容器/字符/运算符形态**上尚未逐字对齐，DEMO 全量未纳入 rs-lz 门禁（当前 rs-lz 门禁靠 tests/rs_lz_families.rs 16 族 + lz_ir_bootstrap）。**这是 rs-lz 自举路径系统性缺口**（非本轮引入），需后续轮次逐族收敛，并把 DEMO/01_basics 全量纳入 rs-lz 回归门禁。
+- reported_by: 统帅-CEO(iter-22:00 探索轮 T0r20)
+
+
+## BUG-527 [2026-12-04T02:55:00Z] [high] FIXED
+- summary: BUG-1 收口（ddce839）过度收窄未标注形参推断——无调用点一律退回占位 `()`，误伤普通未标注值参数（`def f(x): return x + 1` 发射 `f(x: ()) -> i64`），打红 BUG-480 既有锁
+- detail: 发现于 iter-22:00（定时轮前提检查通过后接手上轮 T0r21 在途工作，跑全量 `cargo test` 时暴露）。ddce839 为修「未标注高阶函数形参」（`def apply(f,x)` 渲染 `f: i64` → E0308/E0618）新增 `scan_any_param_call_shape`，在 decl_gen.rs:1139 对「扫描不到该形参函数调用点」的 Any 形参一律 `_ => "()".to_string()`。但**未标注 ≠ 不可调用**：`def f(x): return x + 1` 里 `x` 只参与加法、无调用点，被渲染成 `x: ()`；原生发射同源退化（`rust_type(Any)` 旧口径本为 `i64`）。直接打红 `tests/lz_ir_bootstrap.rs::rs_lz_unannotated_param_defaults_i64`（断言 `pub fn f(x: i64) -> i64`）——该锁是 BUG-480 的既有回归锁，失败 1 条（24 passed / 1 failed）。**修法**：`_ =>` 分支回退 `self.rust_type(&IrType::Any)`（= `i64`），恢复 BUG-1 收口前的既有行为；有可判定调用点时仍走 `impl Fn(..) -> R` 推断（BUG-1 的目标场景不受影响）。修复后：`rs_lz_unannotated_param_defaults_i64` PASS；BUG-1 两条锁 `unannotated_hof_param_infers_fn_from_call_shape` / `unannotated_hof_two_arg_call_shape` 仍 PASS（有调用点，走 impl Fn 分支）。
+- 修复commit: (待提交)
+- reported_by: 统帅-CEO(iter-22:00 探索轮 T0r21 收口)
+
+
+### FIXED(2026-12-04T03:00:00Z / BUG-522, BUG-523, BUG-524, BUG-525)
+- **BUG-522**（assert 混合数值不提升 → `assert_eq!(1.0f64, 1i64)` E0277）：
+  `src/ir/builder/convert_stmt.rs` 新增分支——`assert lhs == rhs`（及 `!=`）在 lhs/rhs
+  混合数值（一侧 F64、一侧 Int 族）且无 `__eq__` 魔术时，构造 BinOp `==`/`!=` 节点
+  复用 expr_gen.rs:6349-6352 的数值提升。锁：`tests/rs_lz_families.rs::m_assert_mixed_numeric_eq_promotes`。
+- **BUG-523 / BUG-527（重复）**（未标注形参被推断为 `()` 而非 `i64`，打红 BUG-480 锁）：
+  `src/ir/codegen/decl_gen.rs` 的 Any 形参分支，`_ =>` 由 `"()"` 回退为
+  `self.rust_type(&IrType::Any)`（= `i64`），恢复 BUG-1 收口前既有行为；有可判定调用点
+  时仍走 `impl Fn(..) -> R` 推断。锁：`tests/lz_ir_bootstrap.rs::rs_lz_unannotated_param_defaults_i64`
+  （BUG-480 锁，修复后 PASS）+ 复核 `tests/codegen_corner_fixes.rs::unannotated_hof_param_infers_fn_from_call_shape`
+  / `::unannotated_hof_two_arg_call_shape` 仍 PASS。BUG-527 与 BUG-523 同根同修，527 记 DUPLICATE 并入 523。
+- **BUG-524**（rs-lz 返回闭包发 `-> fn(i64) -> i64` 而非 `Arc<dyn Fn(..)>`）：
+  `src/ir/lz_codegen_lib.lz` 的 FnType 发射对齐原生 nested_fn_ret 的 `Arc<dyn Fn(..) -> .. + Send + Sync>`。
+  锁：`tests/rs_lz_families.rs::m_closure_return_uses_arc_dyn_fn`。
+- **BUG-525**（rs-lz 运算符重载引用值/借用差异 `expected Money, found &Money`）：
+  `src/ir/lz_codegen_lib.lz` 用户结构体魔术方法（`__add__` 等）接收者与实参统一 clone。
+  锁：`tests/rs_lz_families.rs::m_user_struct_magic_method_clones_recv_and_args`。
+- **验证**：`cargo build --bin lang-zone` 通过；`cargo test` 全量套件 `0 failed`
+  （lz_ir_bootstrap 25 passed、codegen_corner_fixes 47 passed、rs_lz_families 21 passed、
+  find_bug_libs 12 passed）。真 `.lz→.rs→rustc→运行` 逐字比对（三条 rs-lz 家族锁均编译运行通过）。
+- reported_by: 统帅-CEO(iter-22:00 定时轮 T0r21 收口)
+
+## BUG-528 [2026-12-04T10:15:00Z] [medium] OPEN
+- summary: rs-lz assert_eq!/assert_ne! 实参字符串单字符下标 E0277（String == i64）
+- detail: rs-lz 自举路径：assert_eq!(s[i], n) 的实参 s[i] 经 gen_expr_d 的 IndexGet 字符串分支发 __cs[__i].to_string()（字符串语境，对齐 char_at 返回 str），但 assert_eq! 比较语境期望 i64 ⇒ String == i64 E0277。原生 expr_gen.rs:5657-5677 靠 current_expected_ty（取另一实参类型）分流：期望 str 发 to_string，否则发 as i64。rs-lz 的 gen_expr_d/call_args_list 无 expected_ty 上下文，无法在 assert_eq! 语境分流。尝试在 gen_call 加 assert_eq! 分支强制数值语境（gen_str_char_code 发 as i64），但 rs-lz 产物已预置 assert_eq! Rust 宏定义，分支把宏当函数渲染致冲突，回退。需给 gen_expr_d/call_args_list 增加 expected_ty 上下文传递（对齐原生 current_expected_ty）。复现：DEMO/01_basics/{strings,var_assign,polish_30_edge}.lz 的 assert_eq!(s[i], n)。回归锁：tests/demo_rslz_gate.rs::demo_rslz_subset_gate（15 子集，3 个因本缺口失败）。
+- reported_by: 统帅-CEO(iter-16:00 探索轮 T0r22)
+
+## BUG-529 [2026-12-04T10:15:00Z] [medium] OPEN
+- summary: rs-lz for...else labeled block 缺失（else_body 丢弃，break 不跳 else）
+- detail: rs-lz 自举路径：Stmt.For 分支的 else_body 参数存在但未渲染，<FF>or i in r: body else: elsebody 的 else 体被丢弃。原生 stmt_gen.rs:1964-1968 用 labeled block：<BS>reak 'label 跳出整个块跳过 else。rs-lz 此前直发 <FF>or i in r { body }（无 else，无 label）。DEMO/01_basics/loops.lz:85-89 的 <FF>or i in 0..3: pass else: ran_else = True 断言 ran_else==True，rs-lz 产物 ran_else 恒 False（循环正常结束但 else 体未执行）。DEMO 注释已标注为已知遗留缺陷（break 未生成 break 'label）。需实现 labeled block + break 改写（对齐原生 stmt_gen.rs:1964-2180）。复现：DEMO/01_basics/loops.lz。回归锁：tests/demo_rslz_gate.rs::demo_rslz_subset_gate（loops 因本缺口运行断言失败）。
+- reported_by: 统帅-CEO(iter-16:00 探索轮 T0r22)
+
+## BUG-544 [2026-12-04T13:04:32Z] [low] OPEN
+- summary: `@simd` 装饰器是静默 no-op —— 文档明确承诺生成 `#[inline(always)]` 且标注"已实现"（SYNTAX/03e-复合综合.md §2.2/§2.3、SYNTAX/overview/缺失语法特性报告.md P1-3：「`@simd` → `#[inline(always)]`（已实现）」），实测 codegen 将其映射到 `IntrinsicKind::None`（src/ir/builder/convert_decl.rs:1340 注释「未知/未识别装饰器（@unsafe/@simd 等）：无操作，codegen 忽略」），生成 .rs 中无任何 `inline` 属性。
+- detail: 复现（工作区 TEMP/probe_a/）。`dec_simd.lz`：`@simd\ndef vector_scale(a: List<f64>, k: f64) -> List<f64> =\n    [x * k for x in a]\ndef main() =\n    let r = vector_scale([1.0, 2.0, 3.0], 2.0)\n    print(r)`。命令：`lang-zone.exe dec_simd.lz --emit=rs --std-dir std` → dec_simd.rs；`rustc --edition 2021 --extern lz_builtins=<rlib> -L dependency=<deps>` 编译运行 OK，输出 `[2.0, 4.0, 6.0]`。observed：dec_simd.rs 中 `pub fn vector_scale(...)` 上方无 `#[inline(always)]`（全文件 `grep -c inline` = 0）；把 `@simd` 一行删掉生成 dec_nosimd.rs，两份 .rs 二进制比对除 `const __file__`（文件名 "dec_simd.lz" vs "dec_nosimd.lz"）外逐字节一致。expected：按文档 `@simd` 应在生成函数上发 `#[inline(always)]`，带装饰器与不带装饰器的 .rs 应存在该属性差异。影响：性能优化标注静默失效，用户无法察觉；属"声称已实现实则 no-op"的文档/实现分歧。严重度 low（不影响输出正确性，仅优化意图落空）。绕行：暂不可绕行，须修 convert_decl.rs 的 IntrinsicKind 映射 + codegen 属性发射。
+
+## BUG-545 [2026-12-04T13:04:32Z] [medium] OPEN
+- summary: 浮点字面量溢出 `1e400` 被静默接受，发射 `f64::INFINITY`，未在编译期以 LexError 拦截 —— 自举前置条件清单（bootstrap/02 §P0/P1："字面量溢出静默归零/inf"须清零）与具体方案（bootstrap/04 §1.4 项 3："`1e400` → `FloatLit(inf)`。应编译期 `LexError` 拦截"）均明确要求拦截，本轮实测仍未实现（整型溢出 `9999...` 已修为 i128 提升，浮点侧遗留）。
+- detail: 复现 `TEMP/probe_a/rob_overflowf.lz`：`def main() =\n    let f = 1e400\n    print(f)`。命令链同上（lzc → rustc → 运行）。observed：LZC_RC=0 / RUSTC_RC=0 / RUN_RC=0，stdout=`inf`；生成 `rob_overflowf.rs:25` 为 `let f: f64 = f64::INFINITY;`，全程无任何词法/语义告警。expected：编译期 LexError（如"浮点字面量超出 f64 范围"），拒绝生成产物。影响：静默错误值流入程序，非有限值参与后续运算无提示；与 BUG-483（rs-lz 序列化 NaN/INF 为裸 `NaN.0`）不同族，本条是"源字面量溢出未被词法期拦截"。严重度 medium（正确性/健壮性）。账本此前无此条目（全文检索 `1e400`=0 命中，`f64::INFINITY` 仅 BUG-483 的常量折叠语境）。
+
+## BUG-546 [2026-12-04T13:04:32Z] [medium] FIXED
+- summary: `memory/bugs.md` 含 31 个 C0 控制字节（NUL×1 offset=191602、BEL×8、BS×8、FF×6、ESC×8），NUL 使 GNU grep 默认行输出模式判为二进制并失效（须 -a），rg 默认模式与 git 工具链（diff/blame/grep）实测不受影响 —— 账本自身完整性缺陷。
+- detail: 复现：`grep -n "BUG-543" memory/bugs.md` → 输出 `Binary file memory/bugs.md matches`（而非匹配行）；`grep -an` 强制文本模式才能命中。二进制扫描：`open('memory/bugs.md','rb').read()`，逐字节统计 `<0x20 且 not in (9,10,13)` 的字节共 31 个，其中 NUL(0x00) 恰 1 个位于 offset 191602（line 1166，落在 ## BUG-344 条目 "- **FIXED(2026-10-20T16:10:00+08:00)**" 行的表格/代码上下文内，前后文为 `... 被变体 _variant 索引输出 \x00 | 1 | 2。`）。影响：① GNU grep 默认行输出模式失效（`Binary file matches`，须 -a；-c 计数模式正常）；rg 默认模式正常；git diff/blame/grep 实测正常，不受影响（NUL @191602 超 git 8000 B 与 rg 头部嗅探窗口）；② BUG-514/516 修复的是标题形态解析盲区，本条是更底层的二进制字节污染，文本 grep 完全失效；③ 任何按行读取账本的自动化工具在 NUL 处行为未定义。expected：账本应为纯 UTF-8 文本、不含 C0 控制字符。严重度 medium（账本完整性/可维护性）。约束：本轮 bugfind 红线为"仅追加、不改既有内容"，故未就地清除控制字节，仅登记；修复需单独授权（幂等脚本替换控制字节为可见转义）。账本此前无此条目（全文 `控制字节`/`binary file`/`nul`/`0x00` 均 0 命中）。
+
+- **FIXED(2026-12-04T21:35:00+08:00)**: 用户授权清除 C0 控制字节。幂等脚本（bytes 层映射 NUL/BEL/BS/FF/ESC 到可见转义标记）替换 31 处，size 562587 到 562697 B，替换后 C0 计数=0；grep -n BUG-543 不再输出 Binary file matches，正常命中；max BUG id 仍 547、BUG-544~547 各 1 次；备份 TEMP/bug546-fix/bugs.md.bak。注：转义标记保留原字节可追溯性，未推测还原被截断的可见字符（保守修复）。
+
+## BUG-547 [2026-12-04T13:04:32Z] [medium] OPEN
+- summary: `@math` 装饰器作用于带显式类型注解的形参时泛型化不一致 —— 形参被替换为泛型 `T`，但返回类型仍按注解硬编码为具体 `i64`，函数体用 `T::from(...)` 产出 `T`，rustc 报 E0308 `mismatched types`（found `T`, expected `i64`），生成产物不可编译。
+- detail: 复现 `TEMP/probe_a/dec_math_typed.lz`：`@math\ndef add1(x: int) -> int = x + 1\ndef main() =\n    print(add1(5))`。命令链同上。observed：LZC_RC=0（前端接受）但 RUSTC_RC=1；生成 `dec_math_typed.rs:24` 为 `pub fn add1<T: Debug + std::clone::Clone>(x: T) -> i64 where T: std::ops::Add<Output=T> + std::ops::Mul<Output=T> + Copy + std::convert::From<i32> { return x + T::from(1i32); }`，rustc 精确报错：`error[E0308]: mismatched types --> dec_math_typed.rs:27:12 | 24 | pub fn add1<T: ...>(x: T) -> i64 | - found this type parameter --- expected \`i64\` because of return type | 27 | return x + T::from(1i32);`。对照：去掉 `@math` 的同形 `def add1(x: int) -> int = x + 1` 编译运行正常输出 6；文档示例 `@math def sq(x, y) = x*x + y*y`（无类型注解）也正常输出 25。expected：要么尊重显式注解不泛型化形参，要么返回类型同步泛型化（如 `-> T`）并让 `From<i32>` 转换自洽；无论哪种都不应产出不可编译 Rust。影响：`@math` 与显式类型注解组合即产生坏码，且前端无诊断。严重度 medium（生成产物不可编译）。账本此前无 `@math`/`number trait` 条目（0 命中）。
+
+## BUG-548 [2026-12-04T15:47:55Z] [low] FIXED
+- summary: 无插值的 f-string 中 `{{`/`}}` 未还原为单花括号：`DEMO/01_basics/lexical_boundaries.lz` 的 `f"literal {{curly}} braces"` 在 rs-lz 产物走 `.to_string()` 分支，运行输出双花括号，与原生单花括号不一致。
+- detail: `gen_fstring` 把 `{{`/`}}` 写成 `{{`/`}}` 供 `format!` 转义；但无插值时 `args.len()==0` 直接发 `.to_string()`，不经 `format!`，双花括号被原样保留。实测 native=`literal {curly} braces`，rs-lz=`literal {{curly}} braces`（rslz_len=174 vs native_len=172）。属静默输出不一致（非编译失败），由 gitcode 全量 DEMO 门禁暴露。
+- fix: `src/ir/lz_codegen_lib.lz` 新增 `unescape_fmt_braces`；`gen_fstring` 无插值分支先还原 `{{`→`{`、`}}`→`}` 再发 `.to_string()`；有插值分支不变。
+- verify: `lexical_boundaries.lz --emit=rs-lz` 产物为 `"literal {curly} braces".to_string()`；全量 DEMO 门禁 rs-lz 失败数 15→14，剩余 14 条全在 `div-tools/rslz-demo-allowlist.json` 在册名单内。
+- reported_by: gitcode/master 合并验证（DEMO rs-lz 全量门禁）

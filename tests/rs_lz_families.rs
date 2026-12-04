@@ -1239,3 +1239,184 @@ def main() =
     );
     assert!(r.stdout.contains("N10 defaults-ok"), "运行输出不对: {}", r.stdout);
 }
+
+// ════════════════════════════════════════════════════════════════════════════
+// BUG-522（iter-14:00）：`assert lhs == rhs` 混合数值不提升
+//
+// `assert 1.0 == 1` 旧实现走 convert_stmt 的 assert_eq! 分支 → `assert_eq!(1.0f64, 1i64)`
+// ⇒ E0277（no impl PartialEq<i64> for f64）/E0308。`!=` 走 BinOp 已正常，只有 `==`
+// （assert_eq!）一路漏。修法：IR builder 里当 assert 比较两侧为**混合数值**（一侧
+// f64、另一侧整数）时改发 BinOp Eq/Neq 节点，复用 expr_gen 的数值提升。原生与 rs-lz
+// 共用该 IR builder ⇒ 两路同时收敛，输出逐字一致 `assert!((1i64 as f64) == 1.5f64)`。
+// ════════════════════════════════════════════════════════════════════════════
+#[test]
+fn m_assert_mixed_numeric_eq_promotes() {
+    let src = r##"
+def main() =
+    assert 1.0 == 1.0
+    assert 1 == 1.0
+    assert 1.0 == 1
+    assert 2.0 == 2
+    assert 1.0 != 1.5
+    assert 1 != 1.5
+    print("N11 assert-mixed-ok")
+"##;
+    let r = run_rs_lz("n11_assert_mixed", src);
+    assert_ok(&r, "N11 assert 混合数值");
+    // 混合数值侧不得再发 `assert_eq!(<int>, <f64>)`（旧缺陷形态，E0277）
+    assert!(
+        !r.rust.contains("assert_eq!(1i64, 1.0f64)") && !r.rust.contains("assert_eq!(1.0f64, 1i64)"),
+        "assert 混合数值仍走 assert_eq!（旧缺陷形态）:\n{}",
+        r.rust
+    );
+    // 同为 f64 的等值比较保留 assert_eq!（非混合，无需提升）
+    assert!(
+        r.rust.contains("assert_eq!(1.0f64, 1.0f64)"),
+        "同为 f64 的等值比较不应被改写:\n{}",
+        r.rust
+    );
+    assert!(
+        r.rust.contains("(1i64 as f64) == 1.0f64"),
+        "int 侧未提升为 f64:\n{}",
+        r.rust
+    );
+    assert!(
+        r.rust.contains("assert!((1i64 as f64) != 1.5f64)"),
+        "!= 路径也未按 BinOp 发射:\n{}",
+        r.rust
+    );
+    assert!(
+        r.stdout.contains("N11 assert-mixed-ok"),
+        "运行输出不对: {}",
+        r.stdout
+    );
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// BUG-524（iter-14:00）：rs-lz 返回闭包类型 `fn` vs `Arc<dyn Fn>`
+//
+// `def make_adder(n: int) -> fn(int) -> int = |x: int| x + n` 旧实现 rs-lz 发
+// `-> fn(i64) -> i64 { return move |x| x + n; }`，而 `move |x| x + n` 是捕获闭包
+// （非 fn 指针）⇒ E0308 expected fn pointer, found closure。原生 oracle
+// （decl_gen.rs:1257 fn_value_type / expr_gen.rs:6526-6559）发
+// `-> Arc<dyn Fn(i64) -> i64 + Send + Sync> { return Arc::new(move |x| x + n); }`。
+// 修法：rs-lz 返回位置用 fn_value_rust_type（Arc<dyn Fn> 载体），体为单条闭包
+// 尾表达式时 `Arc::new(..)` 装箱（对齐 types_emit.rs:479）。
+// ════════════════════════════════════════════════════════════════════════════
+#[test]
+fn m_closure_return_uses_arc_dyn_fn() {
+    let src = r##"
+def make_adder(n: int) -> fn(int) -> int =
+    |x: int| x + n
+
+def main() =
+    let add5 = make_adder(5)
+    let add100 = make_adder(100)
+    assert add5(10) == 15
+    assert add100(10) == 110
+    print("N12 closure-return-ok")
+"##;
+    let r = run_rs_lz("n12_closure_ret", src);
+    assert_ok(&r, "N12 返回闭包");
+    // 返回类型必须是 Arc<dyn Fn …>，而非裸 fn 指针
+    assert!(
+        r.rust.contains("-> Arc<dyn Fn(i64) -> i64 + Send + Sync>"),
+        "返回类型未用 Arc<dyn Fn> 载体:\n{}",
+        r.rust
+    );
+    assert!(
+        !r.rust.contains("-> fn(i64) -> i64"),
+        "返回类型仍是裸 fn 指针（旧缺陷形态）:\n{}",
+        r.rust
+    );
+    // 闭包必须 Arc::new 装箱
+    assert!(
+        r.rust.contains("return Arc::new(move |x| x + n);"),
+        "闭包返回未 Arc::new 装箱:\n{}",
+        r.rust
+    );
+    assert!(
+        r.stdout.contains("N12 closure-return-ok"),
+        "运行输出不对: {}",
+        r.stdout
+    );
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// BUG-525（iter-14:00）：rs-lz 用户结构体魔术方法的引用/值语义
+//
+// `struct Money` 定义 `__add__(&self, other: Money)`，调用 `m1 + m2` 旧实现 rs-lz
+// 直发 `m1.__add__(m2)`／`m1.__eq__(&Money{..})` ⇒ E0308（expected Money, found
+// &Money）/ E0382（move 复用）。原生 oracle（expr_gen.rs:4024-4075）对
+// `__add__/__sub__/__mul__/__div__/__eq__/__ne__/__lt__/...` 按值语义 clone
+// 接收者与实参：`(m1).clone().__add__((m2).clone())`。修法：rs-lz 对用户结构体
+// 魔术方法调用发同一 clone 形态（标量实参不 clone）。
+// ════════════════════════════════════════════════════════════════════════════
+#[test]
+fn m_user_struct_magic_method_clones_recv_and_args() {
+    let src = r##"
+struct Money =
+    amount: int
+
+impl Money =
+    def __add__(self, other: Money) -> Money =
+        Money(amount: self.amount + other.amount)
+    def __eq__(self, other: Money) -> bool =
+        self.amount == other.amount
+    def __lt__(self, other: Money) -> bool =
+        self.amount < other.amount
+
+struct Vec2 =
+    x: int
+    y: int
+
+impl Vec2 =
+    def __add__(self, other: Vec2) -> Vec2 =
+        Vec2(x: self.x + other.x, y: self.y + other.y)
+    def __mul__(self, k: int) -> Vec2 =
+        Vec2(x: self.x * k, y: self.y * k)
+    def __eq__(self, other: Vec2) -> bool =
+        self.x == other.x and self.y == other.y
+
+def main() =
+    let m1 = Money(amount: 10)
+    let m2 = Money(amount: 5)
+    let m3 = m1 + m2
+    assert m3.amount == 15
+    assert m1 == Money(amount: 10)
+    assert m2 < m1
+    let v1 = Vec2(x: 3, y: 4)
+    let v2 = Vec2(x: 1, y: 2)
+    let sum = v1 + v2
+    assert sum.x == 4
+    assert sum.y == 6
+    let scaled = v1 * 2
+    assert scaled.x == 6
+    assert scaled.y == 8
+    print("N13 operators-ok")
+"##;
+    let r = run_rs_lz("n13_operators", src);
+    assert_ok(&r, "N13 运算符重载");
+    // 接收者与实参必须 clone（旧缺陷形态是裸 `m1.__add__(m2)`）
+    assert!(
+        r.rust.contains("(m1).clone().__add__((m2).clone())"),
+        "接收者/实参未按值语义 clone:\n{}",
+        r.rust
+    );
+    assert!(
+        !r.rust.contains("m1.__add__(m2)"),
+        "仍是裸 move 形态（E0382/E0308）:\n{}",
+        r.rust
+    );
+    // 标量实参不 clone
+    assert!(
+        r.rust.contains("(v1).clone().__mul__(2i64)"),
+        "标量实参不应被 clone:\n{}",
+        r.rust
+    );
+    assert!(
+        r.stdout.contains("N13 operators-ok"),
+        "运行输出不对: {}",
+        r.stdout
+    );
+}

@@ -1185,6 +1185,17 @@ impl CodeGen {
                                 }
                                 _ => false,
                             };
+                            // BUG-542：callee 是闭包变量时其 fn 形参渲染为
+                            // `Arc<dyn Fn(..) + Send + Sync>`，lambda 实参必须
+                            // 装箱 `Arc::new(..)`。走不到这一步的会掉进下方
+                            // `as fn(..)` 强转，fn 指针与 Arc<dyn Fn> 不同型（E0308）。
+                            if want_arc && matches!(&a.kind, ExprKind::Lambda { .. }) {
+                                return if s.contains("Arc::new") {
+                                    s
+                                } else {
+                                    format!("Arc::new({})", s)
+                                };
+                            }
                             if let Some(fwd) = self.fn_value_fwd(&s, a, want_arc) {
                                 return fwd;
                             }

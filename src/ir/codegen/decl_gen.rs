@@ -488,11 +488,19 @@ impl CodeGen {
     #[cfg(feature = "tnr-embed")]
     pub(crate) fn gen_embed_tnr(&mut self, src: &str) {
         self.emit_line("// #[embed(tnr)] → tnr lib 转译 → Rust 模块");
+        let seq = self.tnr_embed_seq;
+        self.tnr_embed_seq += 1;
+        // BUG-541 ①：tnr 源里的顶层函数转译后是 crate 根的**真定义**。兜底桩
+        // （`-> i64 { i64::MAX }`）在 header 阶段就已写进产物、早于本处 decl 生成，
+        // 所以摘桩必须落在 `unknown_extern_fns` 预扫描处（mod.rs 的
+        // `#[embed(tnr)]` 摘桩段），这里不重复摘。
         match tnr::frontend::parser::parse(src) {
             Ok(prog) => match tnr::ir::lower_program_to_lir_ast(&prog, tnr::ir::Backend::Rust) {
                 Ok(lir) => match tnr::codegen::lirgen::transpile_lir(&lir) {
                     Ok(rust_src) => {
-                        for line in rust_src.lines() {
+                        // BUG-541 ②：产物自带 `fn main()` / `mod tnr_rt` / `fn __tnr_rt_fail`，
+                        // 平铺到宿主 crate 根与 LZ 的 main 撞名（E0428）。按块序号做隔离。
+                        for line in tnr_embed_isolate(&rust_src, seq).lines() {
                             self.emit_line(line);
                         }
                     }
@@ -1119,8 +1127,16 @@ impl CodeGen {
                         // 类型）。实测 `def apply_twice(f, x: int) -> int: return f(f(x))`
                         // → `impl Fn(i64) -> i64 + 'static + Clone`，`apply_twice(inc, 10)` = 12。
                         //   - 有可判定的调用点 → 收闭包字面量 / Arc 载体均可，体内 `f(x)` 正常调用；
-                        //   - 推断不出 → 退回占位 `()`，由上游 `check` 给出"请标注 fn(...) 类型"
-                        //     的明确提示，而不是静默产出错误的 `i64`。
+                        //   - 扫描不到该形参的函数调用点 → **回退 `rust_type(Any)`（= i64）**，
+                        //     与 BUG-1 收口前的既有行为一致。
+                        //
+                        // ⚠ 回归教训（BUG-527，iter-22:00）：本分支初版把"扫不到调用点"
+                        // 一律退回占位 `()`，本意是逼上游 check 提示"请标注 fn(...)"，但
+                        // **误伤了普通未标注值参数**：`def f(x): return x + 1` 里 `x` 只
+                        // 参与加法、不发生函数调用，被渲染成 `f(x: ()) -> i64`，原生发射
+                        // 也随之从 `x: i64` 退化为 `x: ()`，直接打红 BUG-480 的既有锁
+                        // `rs_lz_unannotated_param_defaults_i64`。`()` 不是安全的默认值——
+                        // 未标注 ≠ 不可调用，只有"该形参确实被当函数调用"才需要 impl Fn。
                         match scan_any_param_call_shape(&f.body, &p.name) {
                             Some(shape) if shape.arity > 0 => {
                                 let ps: Vec<String> =
@@ -1136,7 +1152,7 @@ impl CodeGen {
                                     ret_ty
                                 )
                             }
-                            _ => "()".to_string(),
+                            _ => self.rust_type(&IrType::Any).to_string(),
                         }
                     } else {
                         let ty_str = self.rust_type(&p.ty).to_string();
@@ -3662,4 +3678,91 @@ impl CodeGen {
             self.buf.push('\n');
         }
     }
+}
+
+// ── BUG-541：`#[embed(tnr)]` 内联转译的接线辅助 ─────────────────────────────
+
+/// 提取 `#[embed(tnr)]` 源码里声明的**顶层函数名**。
+///
+/// 只做轻量行扫描：tnr 侧声明形如 `fn name(a, b) ...`，允许 `pub ` 前缀。
+/// 用途见 `gen_embed_tnr`：这些名字必须从 unknown_extern 兜底表摘掉，否则
+/// 尾部生成的 `-> i64 { i64::MAX }` 桩会遮住 crate 根的真定义（静默错值）。
+#[cfg(feature = "tnr-embed")]
+pub(crate) fn tnr_top_fn_names(src: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for line in src.lines() {
+        let t = line.trim_start();
+        let t = t.strip_prefix("pub ").unwrap_or(t);
+        let rest = match t.strip_prefix("fn ") {
+            Some(r) => r,
+            None => continue,
+        };
+        let name: String = rest
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        if !name.is_empty() && !out.iter().any(|n| n == &name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// 把 tnr 转译产物整理成**可平铺进宿主 crate 根**的形态。
+///
+/// 要做三件事（都是 BUG-541 的踩坑点）：
+/// 1. tnr 产物自带 `fn main()`，与 LZ 的 `main` 撞名 ⇒ 一律改名为
+///    `__tnr_embed_main_<seq>(`（宿主 main 由 LZ 提供，tnr 侧入口只在独立跑时有用）。
+/// 2. 内层属性 `#![allow(..)]` 出现在文件中部时 rustc 直接报错（内层属性只能在
+///    crate 根开头）⇒ 丢弃；LZ 侧的 allow 已覆盖同一批 lint。
+/// 3. 第 2 块起，`fn __tnr_rt_fail` 与 `mod tnr_rt { .. }` 是**同一份运行时模板**，
+///    再次平铺必然 E0428 重复定义 ⇒ 跳过（跳过时连带吃掉紧随其前的 doc 注释，
+///    否则会留下悬空 `///` 触发「expected item after doc comment」）。
+#[cfg(feature = "tnr-embed")]
+fn tnr_embed_isolate(rust_src: &str, seq: usize) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut skip_depth: i32 = 0;
+    for line in rust_src.lines() {
+        let trimmed = line.trim_start();
+        if skip_depth == 0 && seq > 0 {
+            let opens_rt_fail = trimmed.starts_with("fn __tnr_rt_fail");
+            let opens_mod = trimmed.starts_with("mod tnr_rt");
+            if opens_rt_fail || opens_mod {
+                // 吃掉紧邻上方的 doc/行注释与空行，避免悬空注释
+                while let Some(last) = out.last() {
+                    let t = last.trim_start();
+                    if t.starts_with("///") || t.starts_with("//") || t.trim().is_empty() {
+                        out.pop();
+                    } else {
+                        break;
+                    }
+                }
+                skip_depth = line.matches('{').count() as i32 - line.matches('}').count() as i32;
+                if skip_depth <= 0 {
+                    skip_depth = 0;
+                }
+                continue;
+            }
+        }
+        if skip_depth > 0 {
+            skip_depth += line.matches('{').count() as i32 - line.matches('}').count() as i32;
+            if skip_depth <= 0 {
+                skip_depth = 0;
+            }
+            continue;
+        }
+        if trimmed.starts_with("#![") {
+            continue;
+        }
+        if let Some(pos) = line.find("fn main(") {
+            let mut l = String::with_capacity(line.len() + 16);
+            l.push_str(&line[..pos]);
+            l.push_str(&format!("fn __tnr_embed_main_{}(", seq));
+            l.push_str(&line[pos + "fn main(".len()..]);
+            out.push(l);
+            continue;
+        }
+        out.push(line.to_string());
+    }
+    out.join("\n")
 }
