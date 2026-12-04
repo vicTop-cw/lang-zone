@@ -2793,6 +2793,24 @@ fn ifexpr_block_tails(expr: &Expr) -> Option<(&Block, &Block)> {
     Some((tb, eb))
 }
 
+/// postprocess 3b 下沉：`name = None`（简单标识符目标 + RHS 恰为 `None`）→ `name = _LZNONE`。
+/// 与旧文本垫片同口径：目标必须是无点/无下标/无空格的简单标识符；因此
+/// `self.x = None`、`f(None)`、`x is None`、`def …(v=None)` 都不受影响。
+fn sink_none_assign(target: &str, rhs: String) -> String {
+    let t = target.trim();
+    let simple = !t.is_empty()
+        && t.chars()
+            .next()
+            .map(|c| c.is_alphabetic() || c == '_')
+            .unwrap_or(false)
+        && t.chars().all(|c| c.is_alphanumeric() || c == '_');
+    if simple && rhs == "None" {
+        "_LZNONE".to_string()
+    } else {
+        rhs
+    }
+}
+
 fn gen_stmt(cg: &mut CythonCodeGen, stmt: &Stmt, raises_mode: bool) {
     match stmt {
         Stmt::Let {
@@ -2828,7 +2846,8 @@ fn gen_stmt(cg: &mut CythonCodeGen, stmt: &Stmt, raises_mode: bool) {
             // BlockExpr 语句提升：let x = { stmts; expr } → 前缀语句 + x = expr
             if let ExprKind::BlockExpr { block } = &value.kind {
                 let tail = gen_block_prefix(cg, block, raises_mode).unwrap_or_else(|| "None".into());
-                cg.writeln(&format!("{} = {}", name, tail));
+                let v = sink_none_assign(name, tail);
+                cg.writeln(&format!("{} = {}", name, v));
                 return;
             }
             // IfExpr 块值提升：let x = if c: {..} else: {..} → if/else 内分别赋值
@@ -2843,7 +2862,8 @@ fn gen_stmt(cg: &mut CythonCodeGen, stmt: &Stmt, raises_mode: bool) {
                     _ if then_panic => (None, None),
                     _ => {
                         // 普通三元 → 表达式路径
-                        cg.writeln(&format!("{} = {}", name, gen_expr(cg, value)));
+                        let v = sink_none_assign(name, gen_expr(cg, value));
+                        cg.writeln(&format!("{} = {}", name, v));
                         return;
                     }
                 };
@@ -2852,11 +2872,13 @@ fn gen_stmt(cg: &mut CythonCodeGen, stmt: &Stmt, raises_mode: bool) {
                 if let Some(b) = tb {
                     let t_tail =
                         gen_block_prefix(cg, b, raises_mode).unwrap_or_else(|| "None".into());
-                    cg.writeln(&format!("{} = {}", name, t_tail));
+                    let v = sink_none_assign(name, t_tail);
+                    cg.writeln(&format!("{} = {}", name, v));
                 } else if then_panic {
                     cg.writeln(&gen_expr(cg, then));
                 } else {
-                    cg.writeln(&format!("{} = {}", name, gen_expr(cg, then)));
+                    let v = sink_none_assign(name, gen_expr(cg, then));
+                    cg.writeln(&format!("{} = {}", name, v));
                 }
                 cg.indent -= 1;
                 cg.writeln("else:");
@@ -2864,14 +2886,16 @@ fn gen_stmt(cg: &mut CythonCodeGen, stmt: &Stmt, raises_mode: bool) {
                 if let Some(b) = eb {
                     let e_tail =
                         gen_block_prefix(cg, b, raises_mode).unwrap_or_else(|| "None".into());
-                    cg.writeln(&format!("{} = {}", name, e_tail));
+                    let v = sink_none_assign(name, e_tail);
+                    cg.writeln(&format!("{} = {}", name, v));
                 } else {
                     // then 为 panic（raise 语句已输出）时 else 为普通表达式赋值
                     let mut e_s = gen_expr(cg, els);
                     if let Some(stripped) = e_s.strip_prefix("raise ") {
                         e_s = stripped.to_string();
                     }
-                    cg.writeln(&format!("{} = {}", bind_to, e_s));
+                    let v = sink_none_assign(bind_to.as_str(), e_s);
+                    cg.writeln(&format!("{} = {}", bind_to, v));
                 }
                 cg.indent -= 1;
                 return;
@@ -2894,23 +2918,25 @@ fn gen_stmt(cg: &mut CythonCodeGen, stmt: &Stmt, raises_mode: bool) {
                 cg.ref_alias.insert(name.to_string(), place.clone());
                 cg.writeln(&format!("# ref {} = {}", name, place));
             } else if *is_mut {
-                cg.writeln(&format!("{} = {}  # mut", bind_to, gen_expr(cg, value)));
+                let v = sink_none_assign(bind_to.as_str(), gen_expr(cg, value));
+                cg.writeln(&format!("{} = {}  # mut", bind_to, v));
             } else {
-                cg.writeln(&format!("{} = {}", bind_to, gen_expr(cg, value)));
+                let v = sink_none_assign(bind_to.as_str(), gen_expr(cg, value));
+                cg.writeln(&format!("{} = {}", bind_to, v));
             }
         }
         Stmt::Assign { target, value } => {
             // BlockExpr 语句提升
             if let ExprKind::BlockExpr { block } = &value.kind {
                 let tail = gen_block_prefix(cg, block, raises_mode).unwrap_or_else(|| "None".into());
-                cg.writeln(&format!("{} = {}", gen_expr(cg, target), tail));
+                let t = gen_expr(cg, target);
+                let v = sink_none_assign(t.as_str(), tail);
+                cg.writeln(&format!("{} = {}", t, v));
                 return;
             }
-            cg.writeln(&format!(
-                "{} = {}",
-                gen_expr(cg, target),
-                gen_expr(cg, value)
-            ));
+            let t = gen_expr(cg, target);
+            let v = sink_none_assign(t.as_str(), gen_expr(cg, value));
+            cg.writeln(&format!("{} = {}", t, v));
         }
         Stmt::Return { value } => {
             // BlockExpr 语句提升
@@ -4748,7 +4774,7 @@ fn gen_pattern(
 pub fn postprocess_pyx(
     code: &str,
     enum_variants: &[(String, usize)],
-    merged_modules: &[String],
+    _merged_modules: &[String],
 ) -> String {
     let mut lines: Vec<String> = code.lines().map(String::from).collect();
 
@@ -4787,92 +4813,21 @@ pub fn postprocess_pyx(
     //     `_LzNoneCls` + `_LZNONE`），本处分支退位删除，防叠加生成
     //     （原锚点 `class Option: … None_ = None` 不再出现）。
 
-    // 3b) 行级裸 None 字面量赋值 → _LZNONE
-    {
-        let mut out = Vec::with_capacity(lines.len());
-        for l in code.lines() {
-            let t = l.trim_start();
-            let is_bare_none = !t.starts_with('#')
-                && !t.starts_with("def ")
-                && !t.contains('(')
-                && t.ends_with("= None")
-                && {
-                    let head = t[..t.len() - 6].trim_end();
-                    head.ends_with(|c: char| c.is_alphanumeric() || c == '_')
-                        && head
-                            .split_whitespace()
-                            .last()
-                            .map(|w| w.chars().all(|c| c.is_alphanumeric() || c == '_'))
-                            .unwrap_or(false)
-                };
-            if is_bare_none {
-                let indent = l.len() - t.len();
-                let name = t[..t.len() - 6].trim_end();
-                out.push(format!("{}{} = _LZNONE", " ".repeat(indent), name));
-            } else {
-                out.push(l.to_string());
-            }
-        }
-        code = out.join("\n");
-    }
+    // 3b) 行级裸 `name = None` → `_LZNONE`：已下沉至 codegen（Let/Assign 发射点
+    //     经 `sink_none_assign` 直出 `_LZNONE`）；本处文本分支退位删除。
 
     // 4) 构建块下标：已由 codegen 直出。`MagicKind::UnpackBuildCall` 直接发
     //    `((lambda …)())[N]` 下标形态（见 gen_expr），旧 `))()(N)`→`))()[N]`
     //    的文本改写分支退位删除（当前 gen 在 CY/TESTS 与 DEMO 全量均不再产生 `))()(`）。
 
-    // 5) 列表推导 filter 谓词补调用
-    {
-        let mut out = Vec::with_capacity(code.lines().count());
-        for l in code.lines() {
-            if l.contains("for __cv in") && l.contains("if (lambda") {
-                if let Some(lf) = l.find("if (lambda") {
-                    let bytes: Vec<char> = l.chars().collect();
-                    let start = lf + 3;
-                    if let Some(&c0) = bytes.get(start) {
-                        if c0 == '(' {
-                            let mut depth = 0i32;
-                            let mut end = None;
-                            for j in start..bytes.len() {
-                                match bytes[j] {
-                                    '(' => depth += 1,
-                                    ')' => {
-                                        depth -= 1;
-                                        if depth == 0 {
-                                            end = Some(j);
-                                            break;
-                                        }
-                                    }
-                                    _ => {}
-                                }
-                            }
-                            if let Some(e) = end {
-                                let head: String = bytes[..=e].iter().collect();
-                                let tail: String = bytes[e + 1..].iter().collect();
-                                out.push(format!("{head}(__cv){tail}"));
-                                continue;
-                            }
-                        }
-                    }
-                }
-            }
-            out.push(l.to_string());
-        }
-        code = out.join("\n");
-    }
+    // 5) 列表推导 filter 谓词补调用：已由 codegen 直出。gen 的 comp 宏族分支对
+    //    `Lambda` 谓词直接发 `if (lambda …)(__cv)`（见 gen Call 的 `is_lambda` 处理），
+    //    旧 `if (lambda …)` → `…(__cv)` 的文本补丁退位删除——它会给已调用的
+    //    lambda 再补一次 `(__cv)` 造成双重调用（gen 在 CY/TESTS 全量已带 `(__cv)`）。
 
-    // 6) 已合并 import：删除 `import X` 行 + 剥离 `X.` 限定前缀
-    for m in merged_modules {
-        code = code.replace(&format!("{m}."), "");
-        let mut out = Vec::with_capacity(code.lines().count());
-        let import_stmt = format!("import {m}");
-        for l in code.lines() {
-            if l.trim() == import_stmt {
-                continue;
-            }
-            out.push(l.to_string());
-        }
-        code = out.join("\n");
-    }
+    // 6) 已合并 import：已由 codegen 直出（`gen_import` 跳过合并模块的 `import X`，
+    //    `strip_merged_qualifier` / FieldAccess 剥 `X.` 前缀）。本处文本 `replace` 分支
+    //    退位删除——它还会误伤字符串字面量（`__file__ = "lz_std.lz"` → `"lzlz"`）。
 
     // 7) checker 派发
     {
