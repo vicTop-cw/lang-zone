@@ -155,3 +155,16 @@
 - **收口动作**：commit `44e0db8`（cython postprocess 3b 垫片下沉，独立主题）+ commit `36b0dda`（BUG-522/523/524/525 + BUG-527 重复计）。账本抬头 BUG-522/523/524/525 → FIXED、BUG-527 → DUPLICATE，追加 ### FIXED 小记。fist-mbt 任务树：T0r21.1（方向① BUG-522）、T0r21.2（方向② BUG-524/525）四个叶子认领→执行→验收，父任务上卷为**已完成**。
 - **环境坑复现**：① `run_check` 的 cmd 白名单不含 cargo（BUG-4），且 server cwd=`C:/Users/Administrator/Documents/Loomy Workspace` 与项目 F:\AI\lang-zone 不一致 → run_check 无法指向真实项目、相对脚本找不到；判据改由本机 `powershell -File scripts/check_t0r21_rslz.ps1` 落证。② `report_bug`/`bug_list` 的 project_dir 相对 server cwd 解析，误建了 `C:/Users/Administrator/Documents/Loomy Workspace/lang-zone/memory/bugs.md` 平行目录（已清理，勿再踩）。③ ACL 默认 fail-closed：新身份 commander-ceo / verifier 需先 agent_acl_grant 才可写 lang-zone。④ cargo 只接受一个 TESTNAME 位置参数，多过滤词须置于 `--` 之后。
 - **在册遗留（供后续轮次）**：方向③ **BUG-526**（DEMO/01_basics rs-lz 端到端门禁）仍未做 —— T0r21.3 / T0r21.3.1 / T0r21.3.2 仍「拆分中/待领取」。本轮实测前序修复的顺带效果：原 7 失败族中 `polish_06_functions`（BUG-524）、`polish_14_operators`（BUG-525）、`combined`、`lists` 的 rs-lz 产物已 **rustc CLEAN**（需后续以规范 tests/ 门禁锁坐实运行等价）。剩余待收敛族：var_assign（G5 字符码点）、polish_29/30（组合）、以及把 DEMO/01_basics 全量纳入 rs-lz 回归门禁。
+
+## 2026-12-04 16:00 迭代-16:00 探索轮：收口 BUG-526 rs-lz 三项缺口（T0r22）
+- 前提检查：源文件最新改动距启动 41.23 分钟（≥5），CONTINUE_PROCEED；git pull 已最新。工作树有在途 BUG-526 门禁工作（tests/demo_rslz_gate.rs 等未提交）。
+- **先验证在途**：demo_rslz_gate 冒烟 5/5 绿，子集门禁（15 DEMO）11/15，暴露 4 缺口。
+- **本轮坐实修复 3 处**（src/ir/lz_codegen_lib.lz，rs_lz_families 21/21 无回归）：
+  1. 空列表迭代：or e in [] → Vec::<i64>::new()（对齐原生 7948-7962）；ListLit 空列表赋值语境发 ec![]（让 Rust 推断，避免 Vec::<i64>::new() 在 List<String> 语境 E0308）。
+  2. i64::MIN 特判：-(-9223372036854775808) → i64::MIN（对齐原生 6365-6372，避免 arithmetic_overflow deny）。
+  3. for guard：or i in r if c: → or i in r { if c { body } }（对齐原生 filter 语义；此前 guard_e 被丢弃）。
+- **修复后子集 11/15**：combined/polish_29 转绿；strings/var_assign/polish_30 因 assert_eq 字符码点回退重失败。
+- **登记 2 条 BUG（未修，留后续）**：BUG-528（assert_eq! 字符码点 E0277，需 expected_ty 上下文）、BUG-529（for...else labeled block，DEMO 已标注遗留）。
+- **血泪**：① LZ 的 or 是语句不能作表达式值（or p in ...: expr 致 Parse error: Unexpected token: For）——必须用 or 语句累积 + str_join 拼接。② CRLF 文件用 Edit 工具匹配困难，改用 PowerShell 正则替换（无 BOM 写回，UTF8Encoding(False)）。③ assert_eq! 在 rs-lz 产物里是预置 Rust 宏，gen_call 加分支强制数值语境会与宏定义冲突，回退。
+- **提交**：9aa6015（fix(rs-lz): 空列表/i64::MIN/for guard + DEMO rs-lz 门禁），已推 GitCode。
+- **遗留**：BUG-528（assert_eq 字符码点：给 call_args_list 加 expected_ty）、BUG-529（for...else labeled block）、DEMO/01_basics 全量纳入 rs-lz 门禁。
