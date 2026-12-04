@@ -1514,6 +1514,48 @@ pub(crate) fn convert_stmt(ast_stmt: &AstStmt, ctx: &TypeCtx) -> Stmt {
                         .map(|ms| ms.contains("__eq__"))
                         .unwrap_or(false)
                 };
+                // BUG-522：`assert lhs == rhs` 中 lhs/rhs 为**混合数值**（一侧 f64、
+                // 另一侧整数）时，`assert_eq!(1.0f64, 1i64)` 触发 E0277（无
+                // PartialEq<i64> for f64）。改为构造 BinOp `==` 节点，复用
+                // expr_gen.rs:6349-6352 的数值提升（int → as f64），与 `assert a != b`
+                // 走 BinOp 的既有形态一致，输出 `(1i64 as f64) == 1.5f64`。
+                let rhs_ty_for_promo = infer_expr_type(exp, ctx);
+                let lhs_f64 = matches!(&ir_expr.ty, IrType::F64);
+                let rhs_f64 = matches!(&rhs_ty_for_promo, IrType::F64);
+                let lhs_int = matches!(
+                    &ir_expr.ty,
+                    IrType::Int | IrType::Int128 | IrType::BigInt
+                );
+                let rhs_int = matches!(
+                    &rhs_ty_for_promo,
+                    IrType::Int | IrType::Int128 | IrType::BigInt
+                );
+                if !has_eq_magic && (lhs_f64 && rhs_int || lhs_int && rhs_f64) {
+                    // parser 把 `assert a != c` 拆成 expected=Not(c)：本分支同样需
+                    // 支持 !=（构造 BinOp Neq）。判断 exp 是否为 Not 包裹。
+                    let (is_ne, cmp_operand) = match exp {
+                        AstExpr::Unary {
+                            op: UnaryOp::Not,
+                            operand,
+                        } => (true, (**operand).clone()),
+                        other => (false, other.clone()),
+                    };
+                    let rhs_expr = convert_expr(&cmp_operand, ctx);
+                    let cmp_op = if is_ne { BinOpKind::Neq } else { BinOpKind::Eq };
+                    let cond = Expr::new(
+                        ExprKind::BinOp {
+                            op: cmp_op,
+                            lhs: Box::new(ir_expr),
+                            rhs: Box::new(rhs_expr),
+                        },
+                        IrType::Bool,
+                        Span::unknown(),
+                    );
+                    return Stmt::Assert {
+                        cond,
+                        message: None,
+                    };
+                }
                 if has_eq_magic {
                     // parser 把 `assert a != c` 拆成 expected=Not(c)：
                     // 若 struct 未定义 __ne__（box.lz 只有 __eq__），生成 !a.__eq__(&c)

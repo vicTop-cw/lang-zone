@@ -863,6 +863,27 @@ def rust_type(t: IrType) -> String =
         case IrType.Duck(fields: fs) =>
             "Box<dyn Any>".to_string()
 
+// BUG-524：值位置（变量 / 返回值）的 fn 类型 → `Arc<dyn Fn(...) -> ... + Send + Sync>`。
+// 对齐原生 types_emit.rs:479 fn_value_type：LZ 的 `fn` 是**值语义一等值**（支持捕获
+// 闭包作返回 / 一等值），Rust 的裸 `fn(...)` 是指针类型，无法承载 `move |x| x + n`
+// 这类捕获闭包（E0308 expected fn pointer, found closure）⇒ 必须装箱为可 clone 的
+// `Arc<dyn Fn … + Send + Sync>`。形参与返回位置都递归走本函数（BUG-389 口径）。
+def fn_value_rust_type(t: IrType) -> String =
+    match t:
+        case IrType.FnType(params: ps, ret: r) =>
+            "Arc<dyn Fn(".to_string() + fn_value_type_list(ps) + ") -> ".to_string() + fn_value_rust_type(r) + " + Send + Sync>".to_string()
+        case _ => rust_type(t)
+
+def fn_value_type_list(ts: List<IrType>) -> String =
+    if ts.len() == 0:
+        "".to_string()
+    else:
+        let head = fn_value_rust_type(ts[0].clone())
+        if ts.len() > 1:
+            head + ", ".to_string() + fn_value_type_list(tail_t(ts))
+        else:
+            head
+
 def type_rust_list(ts: List<IrType>) -> String =
     if ts.len() == 0:
         "".to_string()
@@ -1792,6 +1813,42 @@ def gen_dict_place(r: Expr, user_fns: List[str], tbm: List[(str, List[(str, bool
                 gen_recv_place(r, MaybeIrType.NoTy, user_fns, tbm, vem)
         case _ => gen_recv_place(r, MaybeIrType.NoTy, user_fns, tbm, vem)
 
+// BUG-525：用户结构体算术/比较魔术方法集合（对齐原生 expr_gen.rs:4029-4032 的
+// `non_consuming_magic`）。
+def is_struct_magic_method(m: str) -> bool =
+    if m == "__add__" or m == "__sub__" or m == "__mul__" or m == "__div__":
+        true
+    elif m == "__eq__" or m == "__ne__" or m == "__lt__" or m == "__gt__":
+        true
+    elif m == "__le__" or m == "__ge__":
+        true
+    else:
+        false
+
+// BUG-525：接收者是否为**用户自定义结构体**（IrType.Named，且非内建容器名）。
+def is_builtin_named_path(p: str) -> bool =
+    if p == "List" or p == "Vec" or p == "Dict" or p == "HashMap":
+        true
+    elif p == "Set" or p == "HashSet" or p == "String" or p == "str":
+        true
+    elif p == "Option" or p == "Result":
+        true
+    else:
+        false
+
+def is_user_struct_irtype(t: IrType) -> bool =
+    match t:
+        case IrType.Named(path: p, args: _a) => not is_builtin_named_path(p)
+        case _ => false
+
+// BUG-525：标量类型（Rust Copy，魔术方法实参直接传值，不 clone）。
+def is_scalar_irtype(t: IrType) -> bool =
+    match t:
+        case IrType.Int => true
+        case IrType.F64 => true
+        case IrType.Bool => true
+        case _ => false
+
 def gen_method_call(r: Expr, m: str, a: List[Expr], t: IrType, fn_raises: MaybeIrType, user_fns: List[str], tbm: List[(str, List[(str, bool)])], vem: List[(str, List[(str, List[str])])]) -> String =
     // G7：模块命名空间调用 `m.add(2, 3)`（`import moda as m`）。CLI 已把模块项平铺进
     // 同一文件，原生用 imported_modules（codegen/mod.rs:1335-1342 同时登记 path 与
@@ -1814,9 +1871,24 @@ def gen_method_call(r: Expr, m: str, a: List[Expr], t: IrType, fn_raises: MaybeI
 
 def gen_method_call_inner(r: Expr, m: str, a: List[Expr], t: IrType, fn_raises: MaybeIrType, user_fns: List[str], tbm: List[(str, List[(str, bool)])], vem: List[(str, List[(str, List[str])])]) -> String =
     let recv0 = gen_recv_place(r, fn_raises, user_fns, tbm, vem)
-    // BUG-428：LZ 的 `.len()` 返回 int（i64），Rust 的 `len()` 是 usize ⇒ 必须补 `as i64`，
-    // 否则与 i64 比较/赋值处 E0308（`k.len() > 1i64`；与自由函数 len(x) 同口径）。
-    if (m == "len") || (m == "length"):
+    // BUG-525：用户结构体的**算术/比较魔术方法**（`__add__/__sub__/__mul__/__div__/
+    // __eq__/__ne__/__lt__/__gt__/__le__/__ge__`）——原生 codegen（expr_gen.rs:4024-4075）
+    // 对这些方法**按值语义 clone 接收者与实参**（`m1 + m2` → `(m1).clone().__add__((m2).clone())`），
+    // 避免 move 复用变量（E0382）并满足 `fn __eq__(&self, other: Money)`（owned 形参）。
+    // rs-lz 此前直发 `m1.__add__(m2)`／`m1.__eq__(&Money{..})` → E0308（`&Money` vs `Money`）/
+    // E0382。此分支对齐原生：接收者 `(<recv>).clone()`，非标量实参 `(<arg>).clone()`
+    // （`&Money{..}` 经 `.clone()` 变 owned Money），标量实参原样。
+    if is_struct_magic_method(m) and is_user_struct_irtype(expr_ty(r)):
+        let recv_c = "(".to_string() + recv0 + ").clone()".to_string()
+        let mut args_c: List[str] = []
+        for idx in 0..a.len():
+            let s = gen_expr(a[idx].clone(), fn_raises, user_fns, tbm, vem)
+            if is_scalar_irtype(expr_ty(a[idx].clone())):
+                args_c = args_c + [s]
+            else:
+                args_c = args_c + ["(".to_string() + s + ").clone()".to_string()]
+        recv_c + ".".to_string() + m.to_string() + "(".to_string() + str_join(args_c) + ")".to_string()
+    elif (m == "len") || (m == "length"):
         "(".to_string() + recv0 + ".len() as i64)".to_string()
     elif m == "sum" and a.len() == 0 and is_list_irtype(expr_ty(r)):
         // BUG-435：`.sum()` 方法在 Vec/List 上不存在（原生 codegen 渲染
@@ -3637,9 +3709,20 @@ def gen_item(i: Item, user_fns: List[str], tbm: List[(str, List[(str, bool)])], 
                 // （decl_gen.rs 的 __gen_vec 形态）：返回类型 Vec<T>、首行声明收集器、
                 // 末行 `return __gen_vec;`（Stmt.Yield 已按 `__gen_vec.push(..)` 发射）。
                 let is_gen = body_has_yield(b)
-                let ret_s = "".to_string() if (is_main && !typed_main) else (" -> ".to_string() + ("Vec<".to_string() + rust_type(r) + ">" if is_gen else rust_type(r)))
+                // BUG-524：返回类型是 fn（一等值）时，返回值位置用 fn_value_rust_type
+                // （`Arc<dyn Fn(..) -> .. + Send + Sync>`），对齐原生 fn_value_type。
+                // 若是生成器（yield）则仍按 Vec<T> 包裹（函数返回闭包不受 yield 影响）。
+                let ret_inner = match r:
+                    case IrType.FnType(params: _p, ret: _rr) => fn_value_rust_type(r)
+                    case _ => ("Vec<".to_string() + rust_type(r) + ">" if is_gen else rust_type(r))
+                let ret_s = "".to_string() if (is_main && !typed_main) else (" -> ".to_string() + ret_inner)
                 let auto_mut = auto_mut_names(b)
-                let body_s = gen_body(b, is_main && !typed_main, auto_mut, rs, user_fns, tbm, vem, "".to_string())
+                // BUG-524：函数返回闭包 —— 体是**单个尾表达式且为闭包字面量**（或
+                // `return <closure>`），此时闭包必须 `Arc::new(..)` 装箱，才能与
+                // `Arc<dyn Fn …>` 返回类型一致（裸 `move |x| ..` 是闭包值，E0308
+                // expected fn pointer / Arc, found closure）。参数类型由返回注解
+                // 上下文（`Arc<dyn Fn(i64) -> i64>`）推断，无需逐个标注。
+                let body_s = gen_closure_ret_body(b, r, is_main && !typed_main, auto_mut, rs, user_fns, tbm, vem)
                 // 缺口③（iter-22:00）：默认参数影子（在 gen 收集器之前，形参生命周期的
                 // 常规位置——对齐原生「checker 段之后、body 之前」的顺序）。
                 let def_s = default_shadow_lines(ps, rs, user_fns, tbm, vem, auto_mut)
@@ -3955,7 +4038,34 @@ def decl_after_stmt(s: Stmt, decl: String) -> String =
         case Stmt.Let(name: n, ty: t, value: v, is_mut: m, is_ref: r) => decl_add(decl, n)
         case _ => decl.clone()
 
-def gen_body(ss: List<Stmt>, is_main: bool, auto_mut: String, fn_raises: MaybeIrType, user_fns: List[str], tbm: List[(str, List[(str, bool)])], vem: List[(str, List[(str, List[str])])], decl: String) -> String =
+// BUG-524：函数返回闭包时装箱。若返回类型是 fn（一等值）且函数体是**单条尾表达式
+// 闭包字面量**（`def make(n) -> fn(int)->int = |x| x + n` → 尾 ExprStmt(Lambda)）或
+// 单条 `return <closure>`，把闭包整体 `Arc::new(..)` 装箱，与返回注解 `Arc<dyn Fn …>`
+// 一致；其余形态照常走 gen_body（零回归）。
+def gen_closure_ret_body(ss: List<Stmt>, ret: IrType, is_main: bool, auto_mut: String, fn_raises: MaybeIrType, user_fns: List[str], tbm: List[(str, List[(str, bool)])], vem: List[(str, List[(str, List[str])])]) -> String =
+    if not is_fn_ty(ret) or ss.len() != 1:
+        gen_body(ss, is_main, auto_mut, fn_raises, user_fns, tbm, vem, "".to_string())
+    else:
+        match ss[0]:
+            case Stmt.ExprStmt(expr: e) =>
+                match e:
+                    case Expr.Lambda(params: _p, body: _b, ty: _t) =>
+                        "    return Arc::new(".to_string() + gen_expr(e, fn_raises, user_fns, tbm, vem) + ");\n".to_string()
+                    case _ => gen_body(ss, is_main, auto_mut, fn_raises, user_fns, tbm, vem, "".to_string())
+            case Stmt.Return(value: MaybeExpr.YesExpr(value: inner)) =>
+                match inner:
+                    case Expr.Lambda(params: _p, body: _b, ty: _t) =>
+                        "    return Arc::new(".to_string() + gen_expr(inner, fn_raises, user_fns, tbm, vem) + ");\n".to_string()
+                    case _ => gen_body(ss, is_main, auto_mut, fn_raises, user_fns, tbm, vem, "".to_string())
+            case _ => gen_body(ss, is_main, auto_mut, fn_raises, user_fns, tbm, vem, "".to_string())
+
+// BUG-524：IrType 是否为一等 fn 值（返回位置需 Arc<dyn Fn> 载体）。
+def is_fn_ty(t: IrType) -> bool =
+    match t:
+        case IrType.FnType(params: _p, ret: _r) => true
+        case _ => false
+
+def gen_body(ss: List[Stmt], is_main: bool, auto_mut: String, fn_raises: MaybeIrType, user_fns: List[str], tbm: List[(str, List[(str, bool)])], vem: List[(str, List[(str, List[str])])], decl: String) -> String =
     let n = ss.len()
     if n == 0:
         // 空函数体（抽象声明）：对齐原生 loop { unimplemented!() }

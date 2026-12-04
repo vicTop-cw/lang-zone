@@ -1119,8 +1119,16 @@ impl CodeGen {
                         // 类型）。实测 `def apply_twice(f, x: int) -> int: return f(f(x))`
                         // → `impl Fn(i64) -> i64 + 'static + Clone`，`apply_twice(inc, 10)` = 12。
                         //   - 有可判定的调用点 → 收闭包字面量 / Arc 载体均可，体内 `f(x)` 正常调用；
-                        //   - 推断不出 → 退回占位 `()`，由上游 `check` 给出"请标注 fn(...) 类型"
-                        //     的明确提示，而不是静默产出错误的 `i64`。
+                        //   - 扫描不到该形参的函数调用点 → **回退 `rust_type(Any)`（= i64）**，
+                        //     与 BUG-1 收口前的既有行为一致。
+                        //
+                        // ⚠ 回归教训（BUG-527，iter-22:00）：本分支初版把"扫不到调用点"
+                        // 一律退回占位 `()`，本意是逼上游 check 提示"请标注 fn(...)"，但
+                        // **误伤了普通未标注值参数**：`def f(x): return x + 1` 里 `x` 只
+                        // 参与加法、不发生函数调用，被渲染成 `f(x: ()) -> i64`，原生发射
+                        // 也随之从 `x: i64` 退化为 `x: ()`，直接打红 BUG-480 的既有锁
+                        // `rs_lz_unannotated_param_defaults_i64`。`()` 不是安全的默认值——
+                        // 未标注 ≠ 不可调用，只有"该形参确实被当函数调用"才需要 impl Fn。
                         match scan_any_param_call_shape(&f.body, &p.name) {
                             Some(shape) if shape.arity > 0 => {
                                 let ps: Vec<String> =
@@ -1136,7 +1144,7 @@ impl CodeGen {
                                     ret_ty
                                 )
                             }
-                            _ => "()".to_string(),
+                            _ => self.rust_type(&IrType::Any).to_string(),
                         }
                     } else {
                         let ty_str = self.rust_type(&p.ty).to_string();

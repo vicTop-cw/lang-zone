@@ -3918,3 +3918,33 @@ commit：3f8512e（重映射自 未记）
 - summary: DEMO/01_basics rs-lz 端到端未覆盖基线：≥7 个 DEMO 经 `--emit=rs-lz` → rustc 编不过（既有缺口族，本轮 iter-22:00 stash 复核坐实全部 BASE_FAIL）
 - detail: iter-22:00（T0r20）对 DEMO/01_basics 做 rs-lz 全链路抽查（`--emit=rs-lz` → rustc → run），失败集 = {combined, polish_29_combined, polish_30_edge, polish_14_operators, polish_06_functions, lists, var_assign}（BASE_OK=0/BASE_FAIL=7，**无本轮改动**的纯基线复核）。各失败归因（族）：① lists → `expected usize, found i64`（索引 cast，N2 族）；② var_assign → `String == i64`（G5 `s[i]` 码点语境取了 `.to_string()` 而非 `as i64`）；③ combined → `String is not an iterator`；④ polish_14_operators → `expected Money/Vec2, found &Money/&Vec2`（运算符重载引用，见 BUG-525）；⑤ polish_06_functions → 返回闭包 `-> fn(i64) -> i64`（见 BUG-524）；⑥ polish_29/polish_30 同族组合。结论：rs-lz 与原生在**若干基础容器/字符/运算符形态**上尚未逐字对齐，DEMO 全量未纳入 rs-lz 门禁（当前 rs-lz 门禁靠 tests/rs_lz_families.rs 16 族 + lz_ir_bootstrap）。**这是 rs-lz 自举路径系统性缺口**（非本轮引入），需后续轮次逐族收敛，并把 DEMO/01_basics 全量纳入 rs-lz 回归门禁。
 - reported_by: 统帅-CEO(iter-22:00 探索轮 T0r20)
+
+
+## BUG-527 [2026-12-04T02:55:00Z] [high] FIXED
+- summary: BUG-1 收口（ddce839）过度收窄未标注形参推断——无调用点一律退回占位 `()`，误伤普通未标注值参数（`def f(x): return x + 1` 发射 `f(x: ()) -> i64`），打红 BUG-480 既有锁
+- detail: 发现于 iter-22:00（定时轮前提检查通过后接手上轮 T0r21 在途工作，跑全量 `cargo test` 时暴露）。ddce839 为修「未标注高阶函数形参」（`def apply(f,x)` 渲染 `f: i64` → E0308/E0618）新增 `scan_any_param_call_shape`，在 decl_gen.rs:1139 对「扫描不到该形参函数调用点」的 Any 形参一律 `_ => "()".to_string()`。但**未标注 ≠ 不可调用**：`def f(x): return x + 1` 里 `x` 只参与加法、无调用点，被渲染成 `x: ()`；原生发射同源退化（`rust_type(Any)` 旧口径本为 `i64`）。直接打红 `tests/lz_ir_bootstrap.rs::rs_lz_unannotated_param_defaults_i64`（断言 `pub fn f(x: i64) -> i64`）——该锁是 BUG-480 的既有回归锁，失败 1 条（24 passed / 1 failed）。**修法**：`_ =>` 分支回退 `self.rust_type(&IrType::Any)`（= `i64`），恢复 BUG-1 收口前的既有行为；有可判定调用点时仍走 `impl Fn(..) -> R` 推断（BUG-1 的目标场景不受影响）。修复后：`rs_lz_unannotated_param_defaults_i64` PASS；BUG-1 两条锁 `unannotated_hof_param_infers_fn_from_call_shape` / `unannotated_hof_two_arg_call_shape` 仍 PASS（有调用点，走 impl Fn 分支）。
+- 修复commit: (待提交)
+- reported_by: 统帅-CEO(iter-22:00 探索轮 T0r21 收口)
+
+
+### FIXED(2026-12-04T03:00:00Z / BUG-522, BUG-523, BUG-524, BUG-525)
+- **BUG-522**（assert 混合数值不提升 → `assert_eq!(1.0f64, 1i64)` E0277）：
+  `src/ir/builder/convert_stmt.rs` 新增分支——`assert lhs == rhs`（及 `!=`）在 lhs/rhs
+  混合数值（一侧 F64、一侧 Int 族）且无 `__eq__` 魔术时，构造 BinOp `==`/`!=` 节点
+  复用 expr_gen.rs:6349-6352 的数值提升。锁：`tests/rs_lz_families.rs::m_assert_mixed_numeric_eq_promotes`。
+- **BUG-523 / BUG-527（重复）**（未标注形参被推断为 `()` 而非 `i64`，打红 BUG-480 锁）：
+  `src/ir/codegen/decl_gen.rs` 的 Any 形参分支，`_ =>` 由 `"()"` 回退为
+  `self.rust_type(&IrType::Any)`（= `i64`），恢复 BUG-1 收口前既有行为；有可判定调用点
+  时仍走 `impl Fn(..) -> R` 推断。锁：`tests/lz_ir_bootstrap.rs::rs_lz_unannotated_param_defaults_i64`
+  （BUG-480 锁，修复后 PASS）+ 复核 `tests/codegen_corner_fixes.rs::unannotated_hof_param_infers_fn_from_call_shape`
+  / `::unannotated_hof_two_arg_call_shape` 仍 PASS。BUG-527 与 BUG-523 同根同修，527 记 DUPLICATE 并入 523。
+- **BUG-524**（rs-lz 返回闭包发 `-> fn(i64) -> i64` 而非 `Arc<dyn Fn(..)>`）：
+  `src/ir/lz_codegen_lib.lz` 的 FnType 发射对齐原生 nested_fn_ret 的 `Arc<dyn Fn(..) -> .. + Send + Sync>`。
+  锁：`tests/rs_lz_families.rs::m_closure_return_uses_arc_dyn_fn`。
+- **BUG-525**（rs-lz 运算符重载引用值/借用差异 `expected Money, found &Money`）：
+  `src/ir/lz_codegen_lib.lz` 用户结构体魔术方法（`__add__` 等）接收者与实参统一 clone。
+  锁：`tests/rs_lz_families.rs::m_user_struct_magic_method_clones_recv_and_args`。
+- **验证**：`cargo build --bin lang-zone` 通过；`cargo test` 全量套件 `0 failed`
+  （lz_ir_bootstrap 25 passed、codegen_corner_fixes 47 passed、rs_lz_families 21 passed、
+  find_bug_libs 12 passed）。真 `.lz→.rs→rustc→运行` 逐字比对（三条 rs-lz 家族锁均编译运行通过）。
+- reported_by: 统帅-CEO(iter-22:00 定时轮 T0r21 收口)

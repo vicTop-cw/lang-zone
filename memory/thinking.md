@@ -117,3 +117,26 @@
 - **新入账 5 条 bug**（全为既有缺口，供后续轮次）：BUG-522（assert_eq! 混合数值不提升，两侧同形态）、BUG-523（native 无注解形参推断为 `()`，iter-16 ddce839 引入）、BUG-524（rs-lz 返回闭包类型 `fn` vs `Arc<dyn Fn>`）、BUG-525（rs-lz 运算符重载 `&Money` vs `Money`）、BUG-526（DEMO/01_basics rs-lz 端到端未覆盖基线，系统性缺口汇总）。
 - **在册遗留（T0r20 后续）**：rs-lz 路径的基础容器（lists/索引 cast）、字符码点（G5）、返回闭包、运算符重载、DEMO 全量 rs-lz 门禁 —— 均已在 BUG-522~526 记账，建议后续轮次逐族收敛并把 DEMO/01_basics 纳入 rs-lz 回归门禁。
 - ⚠ 前提检查脚本盲区仍旧（源文件 mtime 判据漏并发构建）；本轮因 temp/cy_s4 探针目录写入而一度接近「按本意跳过」，实地核验（无 cargo/rustc 存活、源码未动）后判定 CONTINUE（并发窗口已结束）。
+
+## 2026-11-27 14:0x 迭代-18:00 定时轮：**跳过（同任务兄弟实例在途，证据链完整 — 第7次复现脚本盲区）**
+- 触发前提检查：先按参考脚本执行，发现其 `-notmatch '\target\|\node_modules\|\.git\'` 在 PowerShell 中 `\|` 转义非法 → `Where-Object` 对每个文件抛 ArgumentException → `$latest` 恒空 → `$now - $latest` 报错 → **`$diff -lt 5` 恒为真 → 恒输出 TRIGGERED_SKIP**（与 iter-06:00 轮记录的脚本 bug 同源，该参考脚本仍未被替换）。修正为 `-notmatch '(\\target\\|\\node_modules\\|\\.git\\|...)` 后实测：最新源文件 `tests/rs_lz_families.rs` mtime=2026-11-25 14:23:44，AGE_MIN=**2858.37**（≥5）→ 字面口径 CONTINUE_PROCEED。
+- 但按前提检查**本意**终止（并发活跃，实证）：
+  1. **同任务兄弟实例正在在途验证**：本会话启动 14:00:47；14:01:27 出现 `cargo test --test rs_lz_families -- m_assert_mixed_numeric_eq_promotes m_closure_return_uses_arc_dyn_fn m_user_struct_magic_method_clones_recv_and_args`（这三条正是工作树未提交改动 BUG-522/524/525 的回归锁）。
+  2. **进程父链归属**：`cargo ← rustup ← powershell(81028,14:01:27) ← opencode.exe(71432,14:00:05) ← Loomy.exe(80948,14:00:00) --scheduled-dispatch schedule-1793706300695-3jq94gy` —— 与本次任务**同一 Loomy 定时调度实例**（`schedule-1793706300695-3jq94gy`）下的兄弟 dispatch。
+  3. **实时活跃证据**：PIDs 6952/86188/101328（lang-zone.exe）在 14:01:29–14:02:06 间 CPU 由 0.25→**24.8s** 稳步累积（真跑 rs-lz 家族：`.lz → --emit=rs-lz → .lzrs → 运行`）；`%TEMP%/lz_rs_lz_families_n11_assert_mixed|n12_closure_ret|n13_operators` 在 **14:02:20-21** 仍产出新内容。14:02:22 采样时该批次已跑完（无存活 cargo/rustc）。
+  4. **工作树在途改动即该兄弟实例在做内容**（**任何轮次不得擅自回滚或提交**）：`src/ir/builder/convert_stmt.rs`（BUG-522 assert 混合数值提升）、`src/ir/lz_codegen_lib.lz`（BUG-524 返回闭包 `Arc<dyn Fn>` + BUG-525 用户结构体魔术方法 clone 接收者/实参）、`src/ir/codegen_cython.rs`、`tests/rs_lz_families.rs`（+3 锁）。
+- ⚠ **脚本盲区第 7 次复现**（thinking.md 已记第 6 次、memory 内多次）：前提检查只看 `*.rs/.py/.pyx/.md/.toml/.lz` 的 mtime；并发 agent 编译/验证时不回写源文件，只写 `target/` 与 `%TEMP%/lz_*` ⇒ 脚本恒 CONTINUE。**判据应升级为**：「源文件 mtime ＜5min **或** 任意 `target/lane-*|target/iter*` 产物 mtime ＜5min **或** `%TEMP%/lz_*` 目录 mtime ＜5min **或** 存活 cargo/rustc/lang-zone 子进程」。本轮 `target/lane-loomy-1200` 12:03:35 有写入（12:00 轮的隔离车道）。
+- 本次动作：**零**项目源文件修改（仅追加本 thinking 记录）、零发布/认领/归档、零提交。只读探针（进程/时间戳/父链查询）。
+- 沿袭在册遗留（供后续轮次接手）：账本 BUG-522~526 五条 rs-lz 自举路径系统性缺口（本轮兄弟实例正在收口 522/524/525）；任务树 T0r21（协-14:00）根/子仍在「拆分中」未收口，叶子 6 条「待领取」。
+
+## 2026-12-04 10:57 迭代-18:00 定时轮：**跳过（同任务兄弟实例在途构建中，证据链完整 — 第8次复现脚本盲区）**
+- 触发前提检查（参考脚本字面口径）：最新源文件 tests/rs_lz_families.rs mtime=2026-11-27 14:02:47，距启动 10:57:38 为 9894.85 分钟（≥5）→ 字面口径 CONTINUE_PROCEED。git pull origin master：Already up to date（本地 main 领先 origin/main 6 个提交）。
+- 但按前提检查**本意**终止（并发活跃，实证）：
+  1. **同任务兄弟实例正在跑全量 cargo test**：cargo PID 94076（启动 10:54:19，CPU 0.55）→ rustup PID 105488（同刻）→ powershell PID 41336（10:54:19，命令行 cargo test 2>&1 | Select-String 'test result|error[|FAILED|panicked|Running '）→ opencode.exe PID 88580（10:50:52）→ Loomy.exe PID 48420（10:49:59，本机 Loomy 宿主）。整条父链归属同一 Loomy 实例。
+  2. **rustc 子进程实时活跃**：PID 87440（lang_zone --test，10:54:22，CPU 37.25s）、33212/34232/35432/44296/93172/103076/114388 共 8 个测试 crate 编译进程（10:57:33–10:58:00 起，CPU 稳步累积）—— 即 cargo test 的编译阶段正在进行中，共 9 个 cargo/rustc 存活。
+  3. **同源证据**：%TEMP%/lz_rs_lz_families_n11_assert_mixed | n12_closure_ret | n13_operators 于 10:54:12 齐刷刷写入 —— 正是工作树未提交改动 BUG-522（assert 混合数值提升）/BUG-524（返回闭包 Arc<dyn Fn>）/BUG-525（用户结构体魔术方法 clone 接收者）的回归锁文件名，与 11-27 14:0x 轮记录的兄弟实例在做内容**完全同源**。
+  4. 自证无关：本会话（PID 属本次调度）全程只读，未产生任何 target/ 或源码写入，未启动任何 cargo/rustc。
+- ⚠ **脚本盲区第 8 次复现**（thinking.md 已记第 7 次）：前提检查只看 *.rs/.py/.pyx/.md/.toml/.lz 的 mtime；并发 agent 编译/测试时不回写源文件，只写 	arget/ 与 %TEMP%/lz_* ⇒ 脚本恒 CONTINUE。**判据应升级为**：「源文件 mtime ＜5min **或** 任意 	arget/lane-*|target/iter* 产物 mtime ＜5min **或** %TEMP%/lz_* 目录 mtime ＜5min **或** 存活 cargo/rustc/lang-zone 子进程」。
+- 本次动作：**零**项目源文件修改（仅追加本 thinking 记录）、零发布/认领/归档、零提交。只读探针（进程/父链/时间戳查询）。
+- 在途未提交改动（**任何轮次不得擅自回滚或提交**）：src/ir/builder/convert_stmt.rs（BUG-522）、src/ir/codegen_cython.rs、src/ir/lz_codegen_lib.lz（BUG-524/525）、tests/rs_lz_families.rs（+2 锁）——属兄弟实例在做内容。
+- 沿袭在册遗留（供后续轮次接手）：账本 BUG-522~526 五条 rs-lz 自举路径系统性缺口（兄弟实例正收口 522/524/525）；T0r21（协-14:00）任务树根/子仍在「拆分中」未收口。
