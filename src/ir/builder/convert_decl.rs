@@ -745,10 +745,20 @@ fn self_target_is_self(target: &AstExpr) -> bool {
 
 pub(crate) fn convert_fn_def(func: &ast::Function, ctx: &TypeCtx) -> FnDef {
     let is_math = func.decorators.iter().any(|d| d.name == "math");
+    // BUG-547：@math 自动泛型化只在「存在无显式类型注解的形参」时才启用。
+    // 无注解形参在 AST 层 ty == Type::Any（parser.rs:3230/3256）。若所有形参
+    // 都有显式注解（如 `@math def add1(x: int) -> int`），尊重注解不泛型化，
+    // 避免「形参泛型 T 但返回类型硬编码注解类型」的 E0308。
+    // 对齐 typer/infer_fn.rs 的 math_params 记录口径（只记录无注解参数）。
     // 方法泛型 + impl 级泛型合并（`impl<T> Box<T>` 的方法 try_unwrap 中
     // `Result<T, Rc<T>>` 的 T 是 impl 泛型；只含 func.generics 则 T 被解析为
     // Named("T") 而非 Generic("T")，导致 return 隐式转换误判（E0277））
-    let generics: Vec<String> = if is_math {
+    let has_unannotated_math_param = is_math
+        && func
+            .params
+            .iter()
+            .any(|p| p.ty == crate::types::def::Type::Any);
+    let generics: Vec<String> = if has_unannotated_math_param {
         vec!["T".to_string()]
     } else {
         let mut g = ctx.fn_generics(func);
@@ -772,7 +782,9 @@ pub(crate) fn convert_fn_def(func: &ast::Function, ctx: &TypeCtx) -> FnDef {
             let auto_mut = (p.name == "self" || p.name == "self_")
                 && !p.is_mut
                 && self_field_is_mutated(&func.body);
-            let param_ty = if is_math {
+            let param_ty = if is_math && p.ty == crate::types::def::Type::Any {
+                // BUG-547：仅无注解形参泛型化为 T；有显式注解的形参保留注解类型，
+                // 避免返回类型与 T 冲突的 E0308
                 IrType::Generic("T".into())
             } else {
                 from_ast_type_with_generics(&p.ty, &generics)
@@ -1245,7 +1257,7 @@ pub(crate) fn convert_fn_def(func: &ast::Function, ctx: &TypeCtx) -> FnDef {
         ret_ty
     };
 
-    let is_math = func.decorators.iter().any(|d| d.name == "math");
+    let _is_math = func.decorators.iter().any(|d| d.name == "math");
     let intrinsics: Vec<Intrinsic> = func
         .decorators
         .iter()
@@ -1533,8 +1545,9 @@ pub(crate) fn convert_fn_def(func: &ast::Function, ctx: &TypeCtx) -> FnDef {
 
     FnDef {
         name: func.name.clone(),
-        generics: if is_math && func.generics.is_empty() {
-            // @math 自動泛型: 单泛型 T（所有参数统一类型）
+        generics: if has_unannotated_math_param && func.generics.is_empty() {
+            // @math 自動泛型: 单泛型 T（仅当存在无注解数学形参时；BUG-547 修复
+            // 带显式注解的形参不泛型化，避免返回类型与 T 冲突的 E0308）
             vec![GenericParam {
                 name: "T".into(),
                 bounds: vec![],

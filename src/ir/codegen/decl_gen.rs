@@ -1207,7 +1207,10 @@ impl CodeGen {
         self.in_generic_fn =
             (!f.generics.is_empty() && !is_typepack_concretized) || self.in_impl_generic;
         let saved_math_fn = self.in_math_fn;
-        self.in_math_fn = is_math;
+        // BUG-547：in_math_fn 只在 @math 函数真正泛型化（generics 含 T）时为 true，
+        // 否则整数字面量不会被错误转为 T::from(...)（非泛型 @math 函数内 T 未定义，
+        // E0433）。当所有形参都有显式注解时，generics 为空，此处应为 false。
+        self.in_math_fn = is_math && !f.generics.is_empty();
         // 当前函数 where 子句含显式算术约束（Add/Mul/...）→ `+`/`*` 走 Rust 原生运算符，
         // 不经 LzAdd（iter.lz `sum`/`product`：where I.Item: Add/Mul<Output=...>）。
         let saved_bounded_binop = self.in_bounded_binop_fn;

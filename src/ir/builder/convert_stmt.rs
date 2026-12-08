@@ -1376,7 +1376,11 @@ pub(crate) fn convert_stmt(ast_stmt: &AstStmt, ctx: &TypeCtx) -> Stmt {
                 && matches!(func.variadic, ast::VariadicMode::None)
             {
                 let is_math = func.decorators.iter().any(|d| d.name == "math");
-                let generics: Vec<String> = if is_math {
+                // BUG-547：@math 自动泛型化只在存在无注解形参时启用（对齐 convert_fn_def，
+                // 无注解形参 ty == Type::Any）
+                let has_unannotated_math_param =
+                    is_math && func.params.iter().any(|p| p.ty == crate::types::def::Type::Any);
+                let generics: Vec<String> = if has_unannotated_math_param {
                     vec!["T".to_string()]
                 } else {
                     let mut g = ctx.fn_generics(func);

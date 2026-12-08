@@ -2970,6 +2970,63 @@ def expr_is_recursive_of(v: Expr, owner: str) -> bool =
 def gen_expr_ctx(e: Expr, fn_raises: MaybeIrType, user_fns: List[str], tbm: List[(str, List[(str, bool)])], vem: List[(str, List[(str, List[str])])], decl: String) -> String =
     gen_expr_d(e, fn_raises, user_fns, tbm, vem, decl)
 
+// BUG-529：for...else labeled block 支持。
+// 把目标 for 的 body（含嵌套 Block/If/Match/TryCatch/Defer 等，但不进入
+// 嵌套 For/While 的 body——它们的 break 只跳自己）里的裸 Stmt.Break 改写为
+// Stmt.BreakLabel("__lz_for_label", NoExpr)。配合 for...else 发射的
+// 'label: { for ... {body} else_body }，break 'label 会跳过整个块（含 else_body），
+// 循环正常结束则执行 else_body，与原生 for...else 语义一致（对齐 stmt_gen.rs:1964-2180）。
+def rewrite_for_breaks(s: Stmt) -> Stmt =
+    match s:
+        case Stmt.Break => Stmt.BreakLabel(label: "__lz_for_label", value: MaybeExpr.NoExpr)
+        case Stmt.If(cond: c, then: th, els: el) =>
+            Stmt.If(cond: c, then: rewrite_block_breaks(th), els: rewrite_maybe_block_breaks(el))
+        case Stmt.For(var: v, iter: it, guard_e: g, body: b, else_body: eb) =>
+            // 嵌套 for：body/else 的 break 只跳嵌套 for 自己，不改写
+            Stmt.For(var: v, iter: it, guard_e: g, body: b, else_body: eb)
+        case Stmt.While(cond: c, guard_e: g, body: b, else_body: eb) =>
+            Stmt.While(cond: c, guard_e: g, body: b, else_body: eb)
+        case Stmt.WhileLet(pattern: p, expr: e, guard_e: g, body: b) =>
+            Stmt.WhileLet(pattern: p, expr: e, guard_e: g, body: b)
+        case Stmt.Block(stmts: ss) =>
+            Stmt.Block(stmts: rewrite_body_breaks(ss))
+        case Stmt.BlockLabel(label: l, body: b) =>
+            Stmt.BlockLabel(label: l, body: rewrite_block_breaks(b))
+        case Stmt.Defer(body: b) =>
+            Stmt.Defer(body: rewrite_block_breaks(b))
+        case Stmt.TryCatch(body: b, catches: cs, else_body: eb, finally_body: fb) =>
+            Stmt.TryCatch(body: rewrite_block_breaks(b), catches: rewrite_catches_breaks(cs), else_body: rewrite_maybe_block_breaks(eb), finally_body: rewrite_maybe_block_breaks(fb))
+        case Stmt.Match(scrutinee: sc, arms: as_) =>
+            Stmt.Match(scrutinee: sc, arms: rewrite_arms_breaks(as_))
+        case _ => s
+
+def rewrite_body_breaks(ss: List[Stmt]) -> List[Stmt] =
+    let mut out: List[Stmt] = []
+    for st in ss:
+        out.push(rewrite_for_breaks(st.clone()))
+    out
+
+def rewrite_block_breaks(b: BlockIR) -> BlockIR =
+    match b:
+        case BlockIR.Block(stmts: ss, ty: t) => BlockIR.Block(stmts: rewrite_body_breaks(ss), ty: t)
+
+def rewrite_maybe_block_breaks(mb: MaybeBlock) -> MaybeBlock =
+    match mb:
+        case MaybeBlock.YesBlock(value: b) => MaybeBlock.YesBlock(value: rewrite_block_breaks(b))
+        case MaybeBlock.NoBlock => MaybeBlock.NoBlock
+
+def rewrite_catches_breaks(cs: List[(MaybePattern, BlockIR)]) -> List[(MaybePattern, BlockIR)] =
+    let mut out: List[(MaybePattern, BlockIR)] = []
+    for c in cs:
+        out.push((c.0.clone(), rewrite_block_breaks(c.1.clone())))
+    out
+
+def rewrite_arms_breaks(arms: List[(Pattern, MaybeExpr, BlockIR)]) -> List[(Pattern, MaybeExpr, BlockIR)] =
+    let mut out: List[(Pattern, MaybeExpr, BlockIR)] = []
+    for arm in arms:
+        out.push((arm.0.clone(), arm.1.clone(), rewrite_block_breaks(arm.2.clone())))
+    out
+
 def gen_stmt(s: Stmt, is_tail: bool, is_main: bool, auto_mut: String, fn_raises: MaybeIrType, user_fns: List[str], tbm: List[(str, List[(str, bool)])], vem: List[(str, List[(str, List[str])])], decl: String) -> String =
     match s:
         case Stmt.Let(name: n, ty: t, value: v, is_mut: m, is_ref: r) =>
@@ -3028,7 +3085,10 @@ def gen_stmt(s: Stmt, is_tail: bool, is_main: bool, auto_mut: String, fn_raises:
             // - Str 迭代 `.chars()`（两侧一致）
             // - 空列表迭代 `Vec::<i64>::new()`（gitcode BUG-526）
             // - for guard 走 `.filter(..)`（BUG-537：`if guard { body }` 会退化为全量累加）
-            // - for else 用无名块包裹，仅循环正常结束时执行
+            // - for else 用 labeled block 包裹，仅循环正常结束时执行
+            //   （BUG-529：裸 {for...else_body} 会让 break 后仍执行 else_body；
+            //   labeled block + body 内 break 改写为 break '__lz_for_label，
+            //   使 break 跳过整个块（含 else_body），正常结束才执行 else_body）
             let for_iter = gen_expr_d(it, fn_raises, user_fns, tbm, vem, decl.clone())
             let iter_base = if is_empty_list_lit(it): "Vec::<i64>::new()".to_string() else: for_iter
             let for_iter_s = if is_string_irtype(expr_ty(it)): iter_base + ".chars()".to_string() else: iter_base
@@ -3037,11 +3097,16 @@ def gen_stmt(s: Stmt, is_tail: bool, is_main: bool, auto_mut: String, fn_raises:
                     ".filter(|".to_string() + v.clone() + "| { let ".to_string() + v.clone() + " = (*".to_string() + v.clone() + ").clone(); ".to_string() + gen_expr_d(ge, fn_raises, user_fns, tbm, vem, decl.clone()) + " })".to_string()
                 case MaybeExpr.NoExpr => "".to_string()
             let for_src = if for_guard_s.len() > 0: "(".to_string() + for_iter_s + ")".to_string() else: for_iter_s
-            let for_stmt = "for ".to_string() + v.clone() + " in ".to_string() + for_src + for_guard_s + " ".to_string() + gen_block(b, fn_raises, user_fns, tbm, vem, decl.clone())
             match eb:
                 case MaybeBlock.YesBlock(value: eb_b) =>
-                    "{\n".to_string() + for_stmt + gen_block(eb_b, fn_raises, user_fns, tbm, vem, decl.clone()) + "}".to_string()
-                case MaybeBlock.NoBlock => for_stmt
+                    // BUG-529：有 else_body 时，把 body 内裸 break 改写为
+                    // break '__lz_for_label，配合 labeled block 使 break 跳过 else
+                    let rewritten_b = rewrite_block_breaks(b)
+                    let for_stmt_else = "for ".to_string() + v.clone() + " in ".to_string() + for_src + for_guard_s + " ".to_string() + gen_block(rewritten_b, fn_raises, user_fns, tbm, vem, decl.clone())
+                    "'__lz_for_label: {\n".to_string() + for_stmt_else + gen_block(eb_b, fn_raises, user_fns, tbm, vem, decl.clone()) + "}".to_string()
+                case MaybeBlock.NoBlock =>
+                    let for_stmt = "for ".to_string() + v.clone() + " in ".to_string() + for_src + for_guard_s + " ".to_string() + gen_block(b, fn_raises, user_fns, tbm, vem, decl.clone())
+                    for_stmt
         case Stmt.Match(scrutinee: s, arms: as_) =>
             // BUG-420：值位置（函数尾/块尾）的 match 直出，各分支体经 gen_value_block
             // 产出值；语句位置用 `let _ = match …;` 丢弃值（否则「非 () 类型的表达式
