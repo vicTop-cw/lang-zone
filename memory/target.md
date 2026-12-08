@@ -271,3 +271,18 @@
 - **登记 2 条 BUG（未修，留给后续）**：BUG-528（assert_eq! 字符码点 E0277，需 expected_ty 上下文改造）、BUG-529（for...else labeled block，DEMO 已标注已知遗留）。
 - **血泪**：LZ 语言 or 是语句不能作表达式值（or p in ...: expr 致 Parse error）；let x = 后换行接表达式需谨慎；CRLF 文件用 Edit 工具匹配困难，改用 PowerShell 正则替换（无 BOM 写回）。
 - **下一步**：① BUG-528（assert_eq! 字符码点：给 call_args_list 加 expected_ty 上下文）；② BUG-529（for...else labeled block + break 改写）；③ 把 DEMO/01_basics 全量纳入 rs-lz 回归门禁。
+
+---
+
+## 2026-12-09 迭代-10:00（定时任务探索轮）：接手上轮在途工作，收口 BUG-529/547 + BUG-526 账本
+
+- 起点：HEAD=0d43b61（iter-16:00 合并提交）。前提检查：源文件最新改动距启动 13.45 分钟（≥5），CONTINUE_PROCEED；git pull 已最新。fist-mbt 服务可用，lang-zone ns 229 任务。
+- **上轮在途盘点**：iter-16:00 的 8 个已领取任务全部静默（updated_at 停在 12-08 17:33，超 1 天）。AO 看护只回滚 T0r21.3/T0r21.3.2，T0r23.* 手动 reopen。发现上轮 agent 的工作区改动**未提交但已落盘**（BUG-528 修复代码在 HEAD、BUG-529 修复代码在工作区、BUG-547 类型修复在工作区、g5b 测试在工作区）。
+- **本轮收口**：
+  1. **BUG-529（for...else labeled block）**：lz_codegen_lib.lz 的 Stmt.For 分支引入 rewrite_for_breaks，把循环体内裸 Stmt.Break 改写为 Stmt.BreakLabel(__lz_for_label)，配合 labeled block，break 跳过整个块（含 else），循环正常结束才执行 else 体。对齐原生 stmt_gen.rs:1964-2180。已提交 772df17。
+  2. **BUG-547（@math 泛型化语境门控）**：@math 自动泛型化只在存在无显式类型注解形参（ty==Type::Any）时启用，带注解形参不泛型化，避免返回类型与 T 冲突 E0308。convert_decl/convert_stmt/decl_gen 三处口径对齐。已提交 772df17。
+  3. **BUG-526 账本收口**：BUG-522~526 五条抬头在 memory/bugs.md 由 OPEN 统一改 FIXED（FIXED 小记已于 2026-12-09T01:40:00Z 落盘）。回归锁点名 tests/demo_rslz_gate.rs::demo_rslz_subset_gate 与 tests/rs_lz_families.rs::g5b_assert_eq_str_index_uses_char_code。
+- **环境受限项（E0514）**：rs_lz_families 测试报 `error[E0514]: found crate lz_builtins compiled by an incompatible version of rustc`。根因是 rust-toolchain.toml 注释描述的「用户 shell gnu vs cron 杂版各自重建 rlib，mtime 最新 rlib 与当前 rustc 版本不匹配」。当前 rustc 1.100.0，lane-bootstrap rlib 历史为 11-23 旧版本。已重建 lane-bootstrap 车道（删除整个 target/lane-bootstrap 后用当前 rustc 1.100.0 全量重编 lz_builtins），直接 rustc+rlib 链接验证通过（EXIT:0），但 cargo test 内 emit 阶段仍报版本错配（emit 内部 rustc 调用与 rlib 指纹不一致）。**记为环境工具链版本漂移，非代码回归**，待环境恢复（锁死统一 rustc 版本）后复验。
+- **fist-mbt cwd 错位**：bug_fix/bug_list 的 project_dir="." 解析到 Loomy Workspace 账本（C:/Users/Administrator/Documents/Loomy Workspace/memory/bugs.md，仅 BUG-1/2/3），而非 lang-zone 账本（F:\AI\lang-zone\memory\bugs.md，BUG-522~529）。绝对路径被拒。改用直接编辑 memory/bugs.md 改抬头。待修复 fist-mbt server cwd 映射。
+- **验证**：cargo build --offline 零回归（EXIT:0）。rs_lz_families 因 E0514 环境问题无法在本轮跑通。
+- **下一步**：① 修复 E0514（锁死统一 rustc 版本，重建所有车道 rlib）；② 修复 fist-mbt server cwd 映射（指向 F:\AI\lang-zone）；③ BUG-529 测试复验（环境修复后跑 rs_lz_families + demo_rslz_gate）；④ g8_fstring_unbound_raise_slice_yield 失败用例定位（独立 rs-lz 缺口，未修）。
