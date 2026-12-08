@@ -746,6 +746,7 @@ impl CythonCodeGen {
                     comments.push(format!("# @embed({})", lang));
                 }
                 IntrinsicKind::Memoize => comments.push("# @memoize".into()),
+                IntrinsicKind::Simd => comments.push("# @simd".into()),
                 IntrinsicKind::Parallel => comments.push("# @parallel".into()),
                 IntrinsicKind::Curry => comments.push("# @curry".into()),
                 IntrinsicKind::TailCall => comments.push("# @tailcall".into()),

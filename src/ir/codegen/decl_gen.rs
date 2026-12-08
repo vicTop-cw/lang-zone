@@ -783,6 +783,7 @@ impl CodeGen {
 
         let has_ducks = !duck_params.is_empty();
         let is_math = f.intrinsics.iter().any(|intr| matches!(&intr.kind, IntrinsicKind::Export(targets) if targets.iter().any(|t| t == "Math")));
+        let is_simd = f.intrinsics.iter().any(|intr| matches!(&intr.kind, IntrinsicKind::Simd));
 
         // type-pack 具体化（03d §2.8 方案 B）：..: Tuple<Ts...> 函数按调用点
         // 实参类型生成具体 Rust 元组签名 args: (T1, T2, T3)，同时移除 pack 泛型
@@ -1369,7 +1370,7 @@ impl CodeGen {
             }
             format!(
                 "{}{}{}fn {}{}({}) -> {}",
-                if f.is_test { "#[test]\n" } else { "" },
+                if is_simd { "#[inline(always)]\n" } else if f.is_test { "#[test]\n" } else { "" },
                 vis,
                 "",
                 fn_name,
@@ -1380,7 +1381,7 @@ impl CodeGen {
         } else {
             format!(
                 "{}{}{}fn {}{}({}){}{}{}{}{}",
-                if f.is_test { "#[test]\n" } else { "" },
+                if is_simd { "#[inline(always)]\n" } else if f.is_test { "#[test]\n" } else { "" },
                 vis,
                 async_kw,
                 fn_name,

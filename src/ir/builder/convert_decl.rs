@@ -1349,7 +1349,8 @@ pub(crate) fn convert_fn_def(func: &ast::Function, ctx: &TypeCtx) -> FnDef {
                     })
                 }
                 "init" => IntrinsicKind::Init,
-                _ => IntrinsicKind::None, // 未知/未识别装饰器（@unsafe/@simd 等）：无操作，codegen 忽略
+                "simd" => IntrinsicKind::Simd, // @simd → #[inline(always)]（SYNTAX/03e §2.2/§2.3 已实现承诺）
+                _ => IntrinsicKind::None, // 未知/未识别装饰器（@unsafe 等）：无操作，codegen 忽略
             };
             Intrinsic {
                 kind,

@@ -278,8 +278,10 @@ pub struct Intrinsic {
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "infer", derive(serde::Serialize, serde::Deserialize))]
 pub enum IntrinsicKind {
-    /// 无操作（未知/未识别的普通装饰器如 @unsafe/@simd 等）：builder 映射后 codegen 忽略。
+    /// 无操作（未知/未识别的普通装饰器如 @unsafe 等）：builder 映射后 codegen 忽略。
     None,
+    /// @simd 装饰器：承诺生成 #[inline(always)] 函数属性（SYNTAX/03e §2.2/§2.3）。
+    Simd,
     Memoize,
     Parallel,
     Curry,

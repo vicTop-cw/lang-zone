@@ -120,7 +120,21 @@ impl Lexer {
         }
         if is_float {
             match num.parse::<f64>() {
-                Ok(v) => Token::FloatLit(v),
+                Ok(v) => {
+                    // BUG-545：浮点字面量溢出（如 1e400）会被 Rust f64::from_str
+                    // 静默解析为 INFINITY 而非报错，导致 inf 流入程序无提示。
+                    // 编译期应拦截：解析结果非有限值且原字面量不是显式 inf/nan
+                    // 字面量（LZ 不认 inf/nan 关键字，所有 inf/nan 均来自溢出或下溢
+                    // 边界）时，报 LexError 拒绝生成产物（对齐 bootstrap/02 §P0/P1
+                    // 与 bootstrap/04 §1.4 项3「字面量溢出须编译期 LexError 拦截」）。
+                    if !v.is_finite() {
+                        return Token::LexError(format!(
+                            "浮点字面量超出 f64 范围: {}（非有限值，已拒绝）",
+                            num
+                        ));
+                    }
+                    Token::FloatLit(v)
+                }
                 Err(_) => {
                     // 检查是否形如 "123e"（指数无尾数）
                     if num.ends_with('e')
