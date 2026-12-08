@@ -1,20 +1,21 @@
 ﻿# 当前阶段目标（Target）
 
-- 本轮聚焦：**rs-lz 自举路径剩余缺口收口（T0r23, iter-16:00）** —— ① BUG-528（assert_eq! 字符码点 expected_ty 上下文，已验证修复生效 + g5b 回归锁落地）、② BUG-529（for...else labeled block，三重语法层缺口，登记为已知遗留）、③ BUG-526 收口（DEMO rs-lz 全量门禁 + BUG-522~528 账本抬头标 FIXED + 去重）
-- 验收条件：cargo build 0 warning 0 error、demo_rslz_gate 全量 RSLZ_FAIL=0、rs_lz_families 全绿、bug 账本 BUG-522~528 状态对齐
+- 本轮聚焦：**rs-lz 自举路径剩余缺口验证与收口（T0r24）** —— ① BUG-528 端到端坐实（已 FIXED）、② BUG-549 新发现并定位（for...else else 丢失）、③ DEMO 全量门禁基建（脚本车道探测）
+- 验收条件：cargo build 0 warning 0 error、rs-lz 端到端真编译+真运行、账本 BUG-549 记录、提交推送 GitCode
 
-## 2026-12-09 迭代-16:00（定时任务探索轮）：收口 BUG-528 + BUG-526 账本治理（T0r23）
+## 2026-12-08 迭代-14:00（定时任务探索轮）：rs-lz 剩余缺口验证与收口（T0r24）
 
-- 起点：HEAD=0d43b61（gitcode/master merge 并集）。前提检查：源文件最新改动距启动 7.48 分钟（≥5），CONTINUE_PROCEED；git pull 已最新（Already up to date）。
-- **方向① BUG-528（已修复验证 + 回归锁落地）**：核实 HEAD 下 BUG-528 修复代码已完整生效——`lz_codegen_lib.lz` 的 `gen_numeric_ctx_operand`（1355-1359 行）+ `gen_call` assert_eq!/assert_ne! 分流（2560-2564 行）+ `is_cmp_op`（1346 行）+ BinOp 比较分支（1612-1614 行）四点联动，`assert s[i] == 97` 经 rs-lz 正确发 `__cs[__i] as i64`（码点）。验证铁律：纯 HEAD 下 `cargo test --test demo_rslz_gate` 3 passed/0 failed，KNOWN_FAIL=0 NEW_FAIL=0 RSLZ_FAIL=0（strings 在白名单内通过）。新增回归锁 `tests/rs_lz_families.rs::g5b_assert_eq_str_index_uses_char_code`（断言产物含 `__cs[__i] as i64` 码点形态、不含 `to_string() == 97`），单跑 1 passed/0 failed。BUG-528 实际为已修复状态，账本抬头已 FIXED（第一组 3930 行）。
-- **方向② BUG-529（登记为已知遗留，不在本轮强行修复）**：经实测，LZ 语法层 `for...else` 直接 Parse error（`Expected Colon, got Else`），DEMO 无 for...else 用例，rs_lz_families 无 for...else 回归锁——属 lexer/parser/IR/codegen 三重语法层缺口，超出单轮 scope。按「不制造工作」原则登记为已知遗留，留待后续专门轮次。
-- **方向③ BUG-526 收口（账本治理 + 门禁确认）**：① 确认 `tests/demo_rslz_gate.rs` 为 Cargo 自动发现的独立集成测试入口（无需 mod.rs 注册），纯 HEAD 下全量门禁 54 个 DEMO 可跑通；② 账本治理：merge 冲突留下 BUG-522~526 双重条目，删除第二组重复条目（4016-4040 行）与孤立 `状态：FIXED` 行（4014 行），为第一组 BUG-522~526 落 FIXED 小记（evidence 点名 tests/demo_rslz_gate.rs + tests/rs_lz_families.rs 回归锁）；③ BUG-528 第二组 OPEN 条目删除（与第一组 FIXED 矛盾，第一组已有完整 fix/verify）。
-- **环境坑复现**：① 工作树有 7 个 src/ 未提交的在途 WIP（convert_decl.rs/convert_stmt.rs/decl_gen.rs/codegen_cython.rs/lz_codegen_lib.lz/node.rs/numbers.rs），其 `p.ty.is_none()` 调用在 HEAD 下无对应方法 ⇒ 编译失败。按铁律 **stash 隔离**（`git stash push -u -m loomy-iter16-pre-verify -- src/`）后在纯 HEAD 上验证，零回归坐实。WIP 不回滚不提交。② `lz_builtins` rlib E0514 版本不兼容，`cargo build -p lz_builtins` 同源重建 + `scripts/prepare_lane_deps.ps1 -Profile target\debug` 合成 deps 后消除。③ `run_rs_lz` 的 emit 自检（lang-zone 对 .lzrs 的二次解析）对返回值中比较语句有边界限制，g5b 锁改为纯产物内容断言（与 G5 锁同口径）后通过。
-- **零回归读数**（纯 HEAD）：`cargo build --bin lang-zone` 0 warning 0 error；`cargo test --test demo_rslz_gate` 3 passed/0 failed（RSLZ_FAIL=0）；`cargo test --test rs_lz_families -- g5b_assert_eq_str_index_uses_char_code` 1 passed/0 failed。
-- **遗留**：BUG-529（for...else labeled block，三重语法层缺口，长期遗留）；BUG-532/533/535/536/537（既有 OPEN，未涉及）；在途 7 个 src/ WIP（别人的在途工作，待其归属 agent 收口）。
-
-- 本轮聚焦：**rs-lz 自举路径三条真实缺口（T0r19/T0r20）** —— 已落地① 浮点/整数幂（BUG-521）、② 混合数值提升、③ 默认参数（T0r20, iter-22:00）
-- 验收条件：cargo build 0 warning 0 error、lib/相关套件零回归、端到端真编译+真运行、账本 BUG-521/BUG-522~526 记录
+- 起点：HEAD=0d43b61（merge gitcode/master），已 git pull 同步。前提检查：源文件最新改动距启动 9.29 分钟（≥5），CONTINUE_PROCEED。fist-mbt lang-zone ns 打开（209 条历史任务）。
+- **僵尸树清理**：T0r21/T0r21.3 长期「拆分中」（自 2026-11-25 起），reopen T0r21 回到可流转态；新发布的 plan_deep 模板化子树（T0r24.1/2/3 + 6 叶子）无实际价值，pause→force 归档 9 个。
+- **发布 T0r24（连长级根）+ T0r25（方向A）+ T0r26（方向B）**，文件作用域不相交可并发：方向A=src/ir/lz_codegen_lib.lz+lz_codegen.rs；方向B=scripts/rslz_demo_gate.ps1+白名单。file_bind 锁定，executor_register 注册 agent_rslz_fix/agent_rslz_gate。
+- **方向A（T0r25）验证**：
+  - **BUG-528**：修复代码已在 HEAD（lz_codegen_lib.lz L2560-2564 assert_eq! 特判 + L1345-1359 gen_numeric_ctx_operand + L1318 gen_str_char_code，注释标 T0r23/BUG-528）。**端到端坐实**：DEMO/01_basics/{strings,var_assign,polish_30_edge}.lz 的 rs-lz 产物 rustc 编译 exit 0，运行输出 `R17 strings OK`/`R2 variables OK`/`P30 edge OK`，无 E0277。台账 BUG-528 已 FIXED。
+  - **BUG-529 台账**：已 FIXED（for 迭代器形态，与本轮无关）。
+  - **新发现 BUG-549**：`for...else` 的 else 分支在 rs-lz 产物中丢失（无 labeled block 前缀、break 未改写）。**根因定位**：全链路代码均正确（builder→IR→lz_codegen.rs 序列化→lz_codegen_lib.lz 发射），**问题在 `src/frontend/lz_parser.rs`**——LZ 生成器源解析器解析 `Stmt.For(...)` 函数调用的**命名参数**（`else_body: MaybeBlock.YesBlock(...)`）不完整，导致 LZ 生成器收到 `else_body=NoBlock`，走无 else 分支。登记 BUG-549 OPEN，留待后续轮次在 LZ 解析器核心上修复。
+- **方向B（T0r26）基建**：`rslz_demo_gate.ps1` 车道自动探测改造（未传 -Rlib/-Deps 时按 target/iter24-lz/debug/deps → target/r1fresh/debug/deps → target/debug/deps 优先级找 lz_builtins rlib）。本机全量 54 个快档约 30 分钟且偶发 RC=4294967295 崩溃（重试即恢复，非稳定缺陷），超本轮预算，门禁全量收口留待后续。白名单 22 条维持不变。
+- **环境坑**：fist-mbt 的 bug_list/report_bug/bug_fix/executor_run 均拒绝绝对路径 project_dir（相对 server cwd 解析，项目在 F:\AI\lang-zone 跨盘符不可达）——BUG 台账直接编辑 memory/bugs.md 绕过。executor_run 无法跨盘，开发由 bash 直接驱动。
+- **提交**：2f4e44b（bugs.md BUG-549 + rslz_demo_gate.ps1 车道探测），已推 GitCode master（c2a6f94..2f4e44b）。
+- **在册遗留**：① BUG-549（for...else else 丢失，根因已定位，待修 lz_parser.rs 命名参数解析）；② DEMO/01_basics 全量 rs-lz 门禁全量收口（本机性能+偶发崩溃，留后续）；③ emit 偶发崩溃 RC=4294967295（重试即恢复，需定位稳定性）。
 
 ---
 

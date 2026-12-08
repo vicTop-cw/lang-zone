@@ -249,6 +249,17 @@
 - **提交**：9aa6015（fix(rs-lz): 空列表/i64::MIN/for guard + DEMO rs-lz 门禁），已推 GitCode。
 - **遗留**：BUG-528（assert_eq 字符码点：给 call_args_list 加 expected_ty）、BUG-529（for...else labeled block）、DEMO/01_basics 全量纳入 rs-lz 门禁。
 
+## 2026-12-08 19:xx 迭代-14:00 探索轮：rs-lz 剩余缺口验证与收口（T0r24）
+- 前提检查：源文件最新改动距启动 9.29 分钟（≥5），CONTINUE_PROCEED；git pull 已最新（HEAD=0d43b61 merge gitcode/master）。
+- **关键判断**：rs-lz 主缺口（BUG-521~527）已基本收口，剩余系统性缺口是 BUG-526 方向③（DEMO 全量门禁）+ BUG-528/529 验证。先清理长期僵尸树 T0r21/T0r21.3（自 11-25 起拆分中），reopen 后发布新迭代。
+- **plan_deep 陷阱**：plan_deep 拆出的叶子描述是模板化「子任务单元 N」，无具体实施边界，且 3 方向都改 lz_codegen_lib.lz（文件冲突不可并发）。果断 pause→force 归档 9 个模板化子树，改用 publish_parallel 发 2 个文件作用域不相交的独立根任务（T0r25 方向A / T0r26 方向B）。
+- **executor_run 跨盘限制**：executor_run 拒绝绝对路径 project_dir（相对 server cwd 解析），项目 F:\AI\lang-zone 跨盘符不可达。**开发由 bash 直接驱动**（workdir 指向 F:\AI\lang-zone），fist-mbt 只用于任务记账。同理 bug_list/report_bug/bug_fix 也拒绝绝对路径，**BUG 台账直接编辑 memory/bugs.md**。
+- **BUG-528 验证方法**：修复代码已在 HEAD，用隔离车道 target/iter24-lz 构建 + prepare_lane_deps 合成 deps + rslz_demo_baseline 的 emit 方式（Python subprocess 捕获 stdout，**PowerShell `& $exe 2>$null` 捕获会截断为空**，必须用 Python subprocess）。端到端 strings/var_assign/polish_30_edge 全档绿。
+- **BUG-549 根因定位（本轮最有价值的发现）**：for...else 的 else 在 rs-lz 产物丢失。全链路排查：builder（convert_stmt.rs L922 填充 else_body）✓ → IR（--emit=ir 完整含 else）✓ → lz_codegen.rs（L751-771 序列化含 else_body）✓ → lz_codegen_lib.lz（L3082-3106 gen_stmt 发射 labeled block）✓。**唯一断点在 src/frontend/lz_parser.rs**——LZ 生成器源解析器解析 `Stmt.For(...)` 函数调用的**命名参数**（`else_body: MaybeBlock.YesBlock(...)`）不完整，LZ 生成器收到 else_body=NoBlock。**教训**：rs-lz 链路断点常在「lz_codegen.rs 序列化 → lz_parser.rs 解析 → lz_codegen_lib.lz 发射」的中间解析层，不能只看两端。
+- **emit 偶发崩溃**：RC=4294967295（0xFFFFFFFF，进程被信号杀死）偶发（literals.lz、polish_30_edge.lz），重试即恢复。**非稳定缺陷**，但使批量门禁极慢且不可靠，是 DEMO 全量门禁收口的阻碍。
+- **DEMO 全量门禁**：本机 54 个全量快档约 30 分钟，超预算。改为**门禁基建修正**（rslz_demo_gate.ps1 车道自动探测），后续轮次可直接跑。
+- 提交：2f4e44b，已推 GitCode master。
+
 ## 2026-12-04 18:18 gitcode/master 整合收口：merge 而非 rebase，stash 并集落地
 - 决策：中止 rebase（多轮重复冲突 + bugs.md CRLF/LF 假冲突），改 `git merge --no-edit gitcode/master`；冲突 3 处（bugs.md / thinking.md / lz_codegen_lib.lz）。
 - 冲突取舍：bugs.md/thinking.md 双方条目保留；lz_codegen_lib.lz 合并三路语义——UnOp 取 gitcode i64::MIN + 本地括号；For 取 gitcode 空列表/chars + stash 的 `.filter`/for-else；魔术方法保留 gitcode BUG-525 clone 分支；stash 的 BUG-536/537/539/541 与 BUG-544~547 全部并入。
