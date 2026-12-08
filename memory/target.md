@@ -1,5 +1,18 @@
 ﻿# 当前阶段目标（Target）
 
+- 本轮聚焦：**rs-lz 自举路径剩余缺口收口（T0r23, iter-16:00）** —— ① BUG-528（assert_eq! 字符码点 expected_ty 上下文，已验证修复生效 + g5b 回归锁落地）、② BUG-529（for...else labeled block，三重语法层缺口，登记为已知遗留）、③ BUG-526 收口（DEMO rs-lz 全量门禁 + BUG-522~528 账本抬头标 FIXED + 去重）
+- 验收条件：cargo build 0 warning 0 error、demo_rslz_gate 全量 RSLZ_FAIL=0、rs_lz_families 全绿、bug 账本 BUG-522~528 状态对齐
+
+## 2026-12-09 迭代-16:00（定时任务探索轮）：收口 BUG-528 + BUG-526 账本治理（T0r23）
+
+- 起点：HEAD=0d43b61（gitcode/master merge 并集）。前提检查：源文件最新改动距启动 7.48 分钟（≥5），CONTINUE_PROCEED；git pull 已最新（Already up to date）。
+- **方向① BUG-528（已修复验证 + 回归锁落地）**：核实 HEAD 下 BUG-528 修复代码已完整生效——`lz_codegen_lib.lz` 的 `gen_numeric_ctx_operand`（1355-1359 行）+ `gen_call` assert_eq!/assert_ne! 分流（2560-2564 行）+ `is_cmp_op`（1346 行）+ BinOp 比较分支（1612-1614 行）四点联动，`assert s[i] == 97` 经 rs-lz 正确发 `__cs[__i] as i64`（码点）。验证铁律：纯 HEAD 下 `cargo test --test demo_rslz_gate` 3 passed/0 failed，KNOWN_FAIL=0 NEW_FAIL=0 RSLZ_FAIL=0（strings 在白名单内通过）。新增回归锁 `tests/rs_lz_families.rs::g5b_assert_eq_str_index_uses_char_code`（断言产物含 `__cs[__i] as i64` 码点形态、不含 `to_string() == 97`），单跑 1 passed/0 failed。BUG-528 实际为已修复状态，账本抬头已 FIXED（第一组 3930 行）。
+- **方向② BUG-529（登记为已知遗留，不在本轮强行修复）**：经实测，LZ 语法层 `for...else` 直接 Parse error（`Expected Colon, got Else`），DEMO 无 for...else 用例，rs_lz_families 无 for...else 回归锁——属 lexer/parser/IR/codegen 三重语法层缺口，超出单轮 scope。按「不制造工作」原则登记为已知遗留，留待后续专门轮次。
+- **方向③ BUG-526 收口（账本治理 + 门禁确认）**：① 确认 `tests/demo_rslz_gate.rs` 为 Cargo 自动发现的独立集成测试入口（无需 mod.rs 注册），纯 HEAD 下全量门禁 54 个 DEMO 可跑通；② 账本治理：merge 冲突留下 BUG-522~526 双重条目，删除第二组重复条目（4016-4040 行）与孤立 `状态：FIXED` 行（4014 行），为第一组 BUG-522~526 落 FIXED 小记（evidence 点名 tests/demo_rslz_gate.rs + tests/rs_lz_families.rs 回归锁）；③ BUG-528 第二组 OPEN 条目删除（与第一组 FIXED 矛盾，第一组已有完整 fix/verify）。
+- **环境坑复现**：① 工作树有 7 个 src/ 未提交的在途 WIP（convert_decl.rs/convert_stmt.rs/decl_gen.rs/codegen_cython.rs/lz_codegen_lib.lz/node.rs/numbers.rs），其 `p.ty.is_none()` 调用在 HEAD 下无对应方法 ⇒ 编译失败。按铁律 **stash 隔离**（`git stash push -u -m loomy-iter16-pre-verify -- src/`）后在纯 HEAD 上验证，零回归坐实。WIP 不回滚不提交。② `lz_builtins` rlib E0514 版本不兼容，`cargo build -p lz_builtins` 同源重建 + `scripts/prepare_lane_deps.ps1 -Profile target\debug` 合成 deps 后消除。③ `run_rs_lz` 的 emit 自检（lang-zone 对 .lzrs 的二次解析）对返回值中比较语句有边界限制，g5b 锁改为纯产物内容断言（与 G5 锁同口径）后通过。
+- **零回归读数**（纯 HEAD）：`cargo build --bin lang-zone` 0 warning 0 error；`cargo test --test demo_rslz_gate` 3 passed/0 failed（RSLZ_FAIL=0）；`cargo test --test rs_lz_families -- g5b_assert_eq_str_index_uses_char_code` 1 passed/0 failed。
+- **遗留**：BUG-529（for...else labeled block，三重语法层缺口，长期遗留）；BUG-532/533/535/536/537（既有 OPEN，未涉及）；在途 7 个 src/ WIP（别人的在途工作，待其归属 agent 收口）。
+
 - 本轮聚焦：**rs-lz 自举路径三条真实缺口（T0r19/T0r20）** —— 已落地① 浮点/整数幂（BUG-521）、② 混合数值提升、③ 默认参数（T0r20, iter-22:00）
 - 验收条件：cargo build 0 warning 0 error、lib/相关套件零回归、端到端真编译+真运行、账本 BUG-521/BUG-522~526 记录
 

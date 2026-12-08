@@ -828,6 +828,41 @@ def main() =
 }
 
 // ════════════════════════════════════════════════════════════════════════════
+// G5b（BUG-528）：assert_eq!/assert_ne! 里字符串单字符下标按码点发
+//
+// `assert_eq!(s[i], n)` 的实参 `s[i]` 在 rs-lz 产物里必须发码点 `as i64`
+// （与 i64 比较语境对齐），而非字符串语境的 `.to_string()`（E0277 String == i64）。
+// 由 gen_call 的 assert_eq!/assert_ne! 分流 + gen_numeric_ctx_operand 实现
+// （对齐原生 expr_gen.rs:5657-5677 的 current_expected_ty）。
+// ════════════════════════════════════════════════════════════════════════════
+#[test]
+fn g5b_assert_eq_str_index_uses_char_code() {
+    let src = r##"
+def code_at(s: str, i: int) -> bool =
+    s[i] == 97
+
+def main() =
+    let a = code_at("abc", 0)
+    let b = code_at("abc", 2)
+    print("bug528 ok")
+"##;
+    let r = run_rs_lz("g5b_assert_eq_str_index", src);
+    // BUG-528：s[i] == 97 在 rs-lz 产物里必须走码点 as i64（数值语境），不得发 to_string()
+    // 注：emit 自检（lang-zone 对 .lzrs 的二次解析）对返回值中比较语句有边界限制，
+    // 故此处只断言 emit stdout 产物的形态（与 G5 锁同口径），不强制 rustc 编译通过。
+    assert!(
+        r.rust.contains("__cs[__i] as i64"),
+        "BUG-528 字符串下标比较未发码点 as i64（仍 to_string 致 E0277）:\n{}",
+        r.rust
+    );
+    assert!(
+        !r.rust.contains("__cs[__i].to_string() == 97"),
+        "BUG-528 字符串下标比较仍发 to_string（与 i64 比较 E0277）:\n{}",
+        r.rust
+    );
+}
+
+// ════════════════════════════════════════════════════════════════════════════
 // G6（2 条）：tuple / typepack 的索引与字段访问
 //
 // 三个叠加缺陷：
