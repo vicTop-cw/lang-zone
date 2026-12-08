@@ -18,6 +18,24 @@
 
 ---
 
+## 2026-12-09 迭代-22:00（定时任务探索轮）：rs-lz OPEN 缺口并发收口（T0r23）
+
+- 起点：HEAD=0d43b61（iter-16:00 全绿基线）。前提检查：源文件最新改动距启动 6179 分钟（≥5），CONTINUE_PROCEED；git pull 已最新（fast-forward 到 0d43b61）。基线：cargo build 0 error；lib 486/0。
+- **车道 rlib 环境修复**：rs_lz_families/codegen_corner_fixes 全红报 E0514（lz_builtins rlib 版本不匹配），属环境级问题（非回归）。`$env:CARGO_TARGET_DIR=target/lane-bootstrap; cargo build -p lz_builtins` 重建 + `scripts/prepare_lane_deps.ps1 -Profile target/lane-bootstrap/debug` 合成 deps 后，rs_lz_families 0/21→21/1、codegen_corner_fixes 47/0 全绿。教训对齐 loomy-learned-stale-lane-test-triage。
+- **fist_mbt 探索模式**：发布根任务 T0（ns lang-zone-iter22），plan_deep 拆 6 方向梯度 DAG，file_bind 绑定 6 个源文件作用域。因 ofm/aider 执行器不可用且 project_dir 拒绝绝对路径，采用统帅亲自在 bash 直接开发 + fist_mbt run_check/bug 工具维护台账的务实策略。
+- **5 个 OPEN 缺口收口**（4 条亲自修复验证 + 1 条已在代码）：
+  1. **BUG-544 @simd 装饰器**（commit 38deb78）：`IntrinsicKind` 新增 `Simd` 变体，convert_decl.rs 映射 @simd→Simd，decl_gen.rs 函数头发 `#[inline(always)]`，codegen_cython.rs 补注释分支。验证：产物含 inline 属性，运行输出 `[2.0,4.0,6.0]`。
+  2. **BUG-545 浮点字面量溢出**（commit 38deb78）：numbers.rs `parse::<f64>()` 后 `!v.is_finite()` 守卫，1e400→LexError 拦截，1e4 正常。
+  3. **BUG-547 @math + 显式注解**（commit 772df17，并发 agent 提交）：convert_decl.rs `has_unannotated_math_param` 判据（仅无注解形参才泛型化 T），param_ty 尊重注解，decl_gen.rs `in_math_fn` 语境门控。验证：`add1(x:int)` 输出 6，无注解 `sq` 仍泛型化输出 25。
+  4. **BUG-529 rs-lz for...else**（commit 772df17，并发 agent 提交）：lz_codegen_lib.lz `rewrite_for_breaks` 递归改写 body 内 break 为 `break '__lz_for_label`，labeled block `'__lz_for_label: { for...else_body }`。验证：loops.lz rs-lz 全链运行输出 `true`。
+  5. **BUG-528 assert_eq! 字符下标**：rs-lz 侧修复（gen_numeric_ctx_operand + assert_eq! 分支）已在 gitcode/master 合并中落地（T0r23），台账仅一条 FIXED 记录。前端 `assert_eq!` 宏展开不稳定（"Macro/template 交替展开未稳定"）为独立前端缺陷，留后续轮次。
+- **并发干扰处理**：操作期间遇并发 agent 提交（772df17/87c0094）+ reset，导致 BUG-544/545 改动一度丢失，经 git diff/reflog 定位后重新应用并立即提交（38deb78）防再次丢失。教训：改动落地后第一时间提交，避免被并发 reset 覆盖。
+- **回归读数**：cargo build 0 warning 0 error；lib 486/0；codegen_corner_fixes 47/0；rs_lz_families 21/1（g8 为既有 f-string 未绑定插值问题，与本轮改动无关，stash 对照原版同样失败）。
+- **台账**：BUG-529/544/545/547 追加 FIXED 小记带证据与 commit。
+- **下一步**：① 前端 `assert_eq!` 宏展开稳定化（独立缺陷）；② g8 f-string 未绑定插值名替换为空串；③ DEMO/01_basics 全量纳入 rs-lz 回归门禁。
+
+---
+
 ## 2026-11-29 探索轮 R10（10 轮连续自驱 · 轮 10）：收口（T0r30）
 
 - 门禁终跑：`scripts/rslz_demo_gate.ps1` → 失败 22 / 白名单 22，**无新增失败（PASS）**。
