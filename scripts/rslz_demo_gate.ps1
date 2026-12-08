@@ -17,14 +17,32 @@
 #   - $env:RUSTUP_TOOLCHAIN / $env:LZ_RUSTC（本机钉版 gnu 缺席时）
 param(
     [switch]$Update,
-    [string]$Rlib = "target/r1fresh/debug/liblz_builtins.rlib",
-    [string]$Deps = "target/r1fresh/debug/deps",
+    [string]$Rlib = "",
+    [string]$Deps = "",
     [string]$Allowlist = "div-tools/rslz-demo-allowlist.json"
 )
 $ErrorActionPreference = "Continue"
 $Root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 Push-Location $Root
 try {
+    # 车道自动探测：未显式传 Rlib/Deps 时，按优先级找当前可用的 lz_builtins rlib
+    if (-not $Rlib) {
+        $candidates = @(
+            "target/iter24-lz/debug/deps",
+            "target/r1fresh/debug/deps",
+            "target/debug/deps"
+        )
+        foreach ($c in $candidates) {
+            $rlib_cand = Get-ChildItem (Join-Path $Root $c) -Filter *lz_builtins*.rlib -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($rlib_cand) {
+                $Rlib = $rlib_cand.FullName
+                if (-not $Deps) { $Deps = $c }
+                break
+            }
+        }
+    }
+    if (-not $Rlib) { Write-Host "[GATE] 未找到 lz_builtins rlib（先 cargo build -p lz_builtins，或用 -Rlib 指定）" -ForegroundColor Red; exit 1 }
+    if (-not $Deps) { $Deps = Split-Path -Parent $Rlib }
     if (-not (Test-Path $Rlib)) { Write-Host "[GATE] rlib 不存在：$Rlib（先 cargo build -p lz_builtins）" -ForegroundColor Red; exit 1 }
     if (-not (Test-Path $Deps)) { Write-Host "[GATE] deps 不存在：$Deps（先 scripts/prepare_lane_deps.ps1）" -ForegroundColor Red; exit 1 }
     $env:LZ_BUILTINS_RLIB = (Resolve-Path $Rlib).Path

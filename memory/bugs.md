@@ -4091,3 +4091,6 @@ commit：3f8512e（重映射自 未记）
 - fix: `src/ir/lz_codegen_lib.lz` 新增 `unescape_fmt_braces`；`gen_fstring` 无插值分支先还原 `{{`→`{`、`}}`→`}` 再发 `.to_string()`；有插值分支不变。
 - verify: `lexical_boundaries.lz --emit=rs-lz` 产物为 `"literal {curly} braces".to_string()`；全量 DEMO 门禁 rs-lz 失败数 15→14，剩余 14 条全在 `div-tools/rslz-demo-allowlist.json` 在册名单内。
 - reported_by: gitcode/master 合并验证（DEMO rs-lz 全量门禁）
+## BUG-550 [2026-12-08T19:12:57Z] [high] OPEN
+- summary: [run回归] CY run_full_regression: test_string_ops.lz 与 test_types.lz 的 assert (n is None) 失败（Option/None 运行时语义偏差）
+- detail: CY 子编译器 run_full_regression 测试失败。两个样例 test_string_ops.lz 与 test_types.lz 的 run 回归均因 `assert (n is None)` 抛出 AssertionError 而失败（退出码 1），其余 transpile_full_regression 与 macro_expansion_smoke 全绿。失败点在 run 层（纯 Python 降级运行），断言 `n is None` 不成立，说明 Option/None 模型在这两个样例的运行时语义有偏差，疑似 M1.3 Option/None 下沉（裸 None 哨兵 + `is None` 比较）在这两个样例的生成形态上存在遗漏。报错位置：CY/testsrc/cli.rs:163。
