@@ -2515,8 +2515,8 @@ fn cy_option_face_still_compares_to_none() {
     );
     assert_contains(
         &out,
-        &["(o is None)", "(o is not None)"],
-        "真 Option 上的 is_none/is_some 仍然是与 None 比（cy 的 Option 表示就是裸值／None）",
+        &["_lz_none(o)", "(not _lz_none(o))"],
+        "真 Option 上的 is_none/is_some 走统一 None 判定（裸 None 与 _LZNONE 垫片都算没有值）",
     );
     // 断言面只圈**用户码那一段**（prelude 里那些助手定义本来就在，整档计数会把定义当成调用）
     let body = out.split("__all__").last().unwrap_or(&out);
@@ -2544,7 +2544,7 @@ fn cy_expect_evaluates_receiver_once() {
     );
     assert_contains(
         &out,
-        &["def __lz_expect(v, m): return v if v is not None else __lz_expect_fail(m)"],
+        &["def __lz_expect(v, m): return v if not _lz_none(v) else __lz_expect_fail(m)"],
         "只求值一次要靠这个垫片；它必须总在 prelude 里（发射处只看得到调用点）",
     );
     assert!(

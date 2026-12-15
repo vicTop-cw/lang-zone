@@ -3488,13 +3488,15 @@ def gen_fstring(s: str, user_fns: List[str]) -> String =
                             break
                         j = j + 1
                     let expr = chars_slice(cs, i + 1, j)
-                    fmt = fmt + "{}".to_string()
                     // G8：插值里引用模块内**未绑定**的裸标识符（探针语料 `f"hello {name}"`
                     // 引外部符号）→ 发空串。原生 collect_unbound_fstring_vars
                     // （scan.rs:1245）同口径：批测口径只编译不运行，故替换为空串。
                     if is_bare_ident(expr) and not bound_lookup(user_fns, expr):
+                        // 占位符与原生一致：空串实参走 `{:?}`（原生 f-string 默认 Debug 占位）
+                        fmt = fmt + "{:?}".to_string()
                         args.push("\"\"".to_string())
                     else:
+                        fmt = fmt + "{}".to_string()
                         // BUG-536：插值统一走 `__lz_fmt`（= Debug 渲染后剥掉字符串外层引号）。
                         // 原生按插值类型发 `{}`（str）/`{:?}`（其它）；rs-lz 的 IR 只存原始文本、无类型
                         // 信息，故用等价运行期垫片：str 去引号，数值/bool/容器的 Debug 文本与 Display 一致。

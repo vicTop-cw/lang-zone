@@ -266,6 +266,12 @@ impl CythonCodeGen {
         self.writeln("");
         self.writeln("_LZNONE = _LzNoneCls()");
         self.writeln("");
+        // None 判定唯一口径：值表示是垫片单例 `_LZNONE`，而 Python 原生 None 也可能来自
+        // 未走 LZ None 字面量的位置（内建调用返回、用户代码直接给 None）。两者都算「没有值」。
+        // 所有 `is None` 发射点（is_none/is_some/Option-None 模式/__lz_expect/_lz_isnone）
+        // 必须走这里，否则 `n = None`（→ `_LZNONE`）配 `(n is None)` 恒假（实测 test_string_ops）。
+        self.writeln("def _lz_none(o): return o is None or isinstance(o, _LzNoneCls)");
+        self.writeln("");
         // 运行时：Result 命名空间（Result.Ok/Err 伴随访问）
         self.writeln("class Result:");
         self.writeln("    @staticmethod");
@@ -295,7 +301,7 @@ impl CythonCodeGen {
         self.writeln("def __lz_expect_fail(m): raise LZError(m)");
         // 接收者**只求值一次**：旧发射拼成 `(r if r is not None else …)`，r 带副作用就跑两遍
         // （实测 cy 面 `mk()` 打印两次而退出码仍是 0 —— 本后端最坏的那一类：不响，只是多做一次）。
-        self.writeln("def __lz_expect(v, m): return v if v is not None else __lz_expect_fail(m)");
+        self.writeln("def __lz_expect(v, m): return v if not _lz_none(v) else __lz_expect_fail(m)");
         self.writeln("def push(seq, item):");
         self.writeln("    seq.append(item)");
         self.writeln("    return item");
@@ -325,7 +331,7 @@ impl CythonCodeGen {
         self.writeln(r#"def _lz_dbg(v):"#);
         self.writeln(r#"    if v is True: return "true""#);
         self.writeln(r#"    if v is False: return "false""#);
-        self.writeln(r#"    if v is None: return "None""#);
+        self.writeln(r#"    if _lz_none(v): return "None""#);
         self.writeln(r#"    if isinstance(v, str):"#);
         self.writeln(
             r#"        return '"' + v.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t") + '"'"#,
@@ -479,10 +485,10 @@ impl CythonCodeGen {
         // ——裸 `getattr` 存在性判会把任何恰好带 `is_none` 属性的对象都当 LZ Option。
         self.writeln(r#"def _lz_isnone(o, lz_name):"#);
         self.writeln(r#"    f = getattr(o, lz_name, None)"#);
-        self.writeln(r#"    return f() if _lz_dyn(o) and f is not None else (o is None)"#);
+        self.writeln(r#"    return f() if _lz_dyn(o) and f is not None else _lz_none(o)"#);
         self.writeln(r#"def _lz_issome(o, lz_name):"#);
         self.writeln(r#"    f = getattr(o, lz_name, None)"#);
-        self.writeln(r#"    return f() if _lz_dyn(o) and f is not None else (o is not None)"#);
+        self.writeln(r#"    return f() if _lz_dyn(o) and f is not None else (not _lz_none(o))"#);
         self.writeln(r#"def _lz_exp(o, m, lz_name):"#);
         self.writeln(r#"    f = getattr(o, lz_name, None)"#);
         self.writeln(r#"    return f(m) if _lz_dyn(o) and f is not None else __lz_expect(o, m)"#);
@@ -3760,13 +3766,13 @@ fn gen_expr(cg: &CythonCodeGen, expr: &Expr) -> String {
                     if ty_is_dynamic_receiver(&receiver.ty) {
                         return format!("_lz_isnone({}, \"is_none\")", r);
                     }
-                    return format!("({} is None)", r);
+                    return format!("_lz_none({})", r);
                 }
                 "is_some" if !user_class_has_method(cg, &receiver.ty, "is_some") => {
                     if ty_is_dynamic_receiver(&receiver.ty) {
                         return format!("_lz_issome({}, \"is_some\")", r);
                     }
-                    return format!("({} is not None)", r);
+                    return format!("(not _lz_none({}))", r);
                 }
                 // unwrap/expect：有值透传；None 时的 panic 语义由运行层 raise（见 BACKLOG）
                 // 反向闸门（T0r12 补）：用户类**自己定义了** unwrap 时，透传会把这一层调用整条
@@ -4559,7 +4565,7 @@ fn gen_pattern(
         Pattern::Ident(name) => {
             // `None` 模式 → None 检查（None 不是可绑定标识符）
             if name == "None" {
-                return (format!("{} is None", scrutinee), vec![]);
+                return (format!("_lz_none({})", scrutinee), vec![]);
             }
             (
                 "True".into(),
@@ -4683,11 +4689,11 @@ fn gen_pattern(
             // ── Option/Result 模式 → None/异常模型（PLAN.md §1.6）──
             if is_option_variant(enum_name, variant) {
                 return match variant.as_str() {
-                    "None" => (format!("{} is None", scrutinee), vec![]),
+                    "None" => (format!("_lz_none({})", scrutinee), vec![]),
                     _ => {
                         // Some(p) → scrutinee is not None + 绑定
                         let mut bindings = vec![];
-                        let mut conds = vec![format!("{} is not None", scrutinee)];
+                        let mut conds = vec![format!("(not _lz_none({}))", scrutinee)];
                         if let Some(arg) = args.first() {
                             let (c, b) = gen_pattern(cg, arg, scrutinee);
                             if c != "True" {
