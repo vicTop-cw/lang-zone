@@ -7505,6 +7505,12 @@ child.struct_fields_info = self.struct_fields_info.clone();
                 child.enum_variant_fields = self.enum_variant_fields.clone();
                 child.fn_param_info = self.fn_param_info.clone();
                 child.in_generator = self.in_generator;
+                // 循环上下文需继承：块表达式（if/match 分支等）可能位于 for/while 体内，
+                // 其中的 break 仍属外层循环。不继承时子实例 loop_else_stack 为空，
+                // `for ..: if c { break } else: ..` 的 break 不退化为 `break '__lz_loop_else_N`，
+                // 导致 break 后仍执行 else 体（语义错误，break 应跳过 else）
+                child.loop_depth = self.loop_depth;
+                child.loop_else_stack = self.loop_else_stack.clone();
                 // BUG-295：子 CodeGen 继承生成器 try 终止标志栈与共享计数器
                 child.gen_try_flag_stack = self.gen_try_flag_stack.clone();
                 child.gen_try_flag_counter = self.gen_try_flag_counter.clone();
