@@ -2998,9 +2998,26 @@ def rewrite_for_breaks(s: Stmt) -> Stmt =
             Stmt.TryCatch(body: rewrite_block_breaks(b), catches: rewrite_catches_breaks(cs), else_body: rewrite_maybe_block_breaks(eb), finally_body: rewrite_maybe_block_breaks(fb))
         case Stmt.Match(scrutinee: sc, arms: as_) =>
             Stmt.Match(scrutinee: sc, arms: rewrite_arms_breaks(as_))
+        // BUG-549：builder 把 `if c: break` 降级为值位置的 IfExpr（`Stmt.ExprStmt`），
+        // 走不到上面的 Stmt.If 分支。不穿透这三个入口，break 就漏改写。
+        case Stmt.ExprStmt(expr: e) => Stmt.ExprStmt(expr: rewrite_expr_breaks(e))
+        case Stmt.Let(name: n, ty: t, value: v, is_mut: m, is_ref: r) =>
+            Stmt.Let(name: n, ty: t, value: rewrite_expr_breaks(v), is_mut: m, is_ref: r)
+        case Stmt.Assign(target: tg, value: v) =>
+            Stmt.Assign(target: tg, value: rewrite_expr_breaks(v))
         case _ => s
 
-def rewrite_body_breaks(ss: List[Stmt]) -> List[Stmt] =
+// BUG-549：break 落在表达式位置（IfExpr 分支 / 块表达式）时的穿透改写。
+// break 只能出现在块内，故只需递归 IfExpr 两臂与 BlockExpr 体。
+def rewrite_expr_breaks(e: Expr) -> Expr =
+    match e:
+        case Expr.IfExpr(cond: c, then: th, els: el, ty: t) =>
+            Expr.IfExpr(cond: c, then: rewrite_expr_breaks(th), els: rewrite_expr_breaks(el), ty: t)
+        case Expr.BlockExpr(stmts: ss, ty: t) =>
+            Expr.BlockExpr(stmts: rewrite_body_breaks(ss), ty: t)
+        case _ => e
+
+def rewrite_body_breaks(ss: List<Stmt>) -> List[Stmt] =
     let mut out: List[Stmt] = []
     for st in ss:
         out.push(rewrite_for_breaks(st.clone()))
@@ -3150,9 +3167,12 @@ def gen_stmt(s: Stmt, is_tail: bool, is_main: bool, auto_mut: String, fn_raises:
         case Stmt.TypeAlias(name: n, ty: t) =>
             "type ".to_string() + n.to_string() + " = ".to_string() + rust_type(t) + ";".to_string()
         case Stmt.BreakLabel(label: l, value: v) =>
+            // Rust 标签跳出语法：`break 'label;` / `break 'label value;`——
+            // 标签名本身不带引号，引号只在前缀。旧实现尾多拼一个 `'`，
+            // 产出 `break '__lz_for_label';` 为非法 Rust。
             match v:
-                case MaybeExpr.YesExpr(value: inner) => "break '".to_string() + l + "' ".to_string() + gen_expr_d(inner, fn_raises, user_fns, tbm, vem, decl.clone()) + ";".to_string()
-                case MaybeExpr.NoExpr => "break '".to_string() + l + "';".to_string()
+                case MaybeExpr.YesExpr(value: inner) => "break '".to_string() + l + " ".to_string() + gen_expr_d(inner, fn_raises, user_fns, tbm, vem, decl.clone()) + ";".to_string()
+                case MaybeExpr.NoExpr => "break '".to_string() + l + ";".to_string()
         case Stmt.BlockLabel(label: l, body: b) =>
             "'".to_string() + l + ": ".to_string() + gen_block(b, fn_raises, user_fns, tbm, vem, decl.clone())
         case Stmt.WhileLet(pattern: p, expr: e, guard_e: g, body: b) =>

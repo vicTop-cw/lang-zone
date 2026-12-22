@@ -3956,6 +3956,9 @@ commit：3f8512e（重映射自 未记）
 - 修复方向: `src/frontend/lz_parser.rs` 需支持 `Stmt.For(...)` 等结构体构造函数的**命名参数调用**解析（`name: value` 形态），确保 `else_body` 等字段正确解析为 LZ 值。改动涉及 LZ 解析器核心，风险较高，留待后续轮次在充分回归下推进。
 - reported_by: 统帅（2026-12-08 iter-14:00 探索轮 T0r24）
 
+- **FIXED(2026-12-15T11:05:00+08:00)**: 两条车道分别收口。① **原生 Rust 后端**：根因不在 LZ 解析器，而在 `src/ir/codegen/expr_gen.rs` 的 `ExprKind::BlockExpr` 臂——块表达式走全新子 `CodeGen`，未继承 `loop_depth`/`loop_else_stack`，故 `for ..: if c: break` 中 break 落在值位置 IfExpr 的分支块里、子实例 stack 为空 ⇒ 发裸 `break;`，break 后仍执行 else 体。修法：子 CodeGen 继承 `loop_depth` 与 `loop_else_stack`（与既有 in_generator/gen_try_flag_stack 继承同型）。实测 `for i in 0..3: if i==1: break else: s+=1000` 输出由 1001 修至 1，while-else 同路径一致。② **rs-lz 车道**：labeled block 本已发射（既有 `rewrite_block_breaks` 覆盖 Stmt.If），但 builder 把 `if c: break` 降级为 `Stmt.ExprStmt(IfExpr)`，走不到 Stmt.If 分支。修法：`src/ir/lz_codegen_lib.lz` 新增 `rewrite_expr_breaks`（递归 IfExpr 两臂 / BlockExpr 体），并在 `rewrite_for_breaks` 补 `Stmt.ExprStmt` / `Stmt.Let` / `Stmt.Assign` 三个值位置入口；顺带修正 `Stmt.BreakLabel` 发射尾多拼一个 `'`（产出 `break '__lz_for_label';` 为非法 Rust，应为 `break '__lz_for_label;`）。实测 rs-lz 产物含 `break '__lz_for_label;`，rustc 编译通过、运行输出 1。
+- verify: codegen_corner_fixes 47/0、rs_lz_families 22/0、lz_ir_bootstrap 25/0、rs_lz_behdiff 16/0、dual_route_golden 4/0、g6_codegen 17/0、ir_pass_fixes 4/0、cython_backend 59/0。
+
 ## BUG-530 [2026-11-29T04:30:00Z] [high] FIXED
 - summary: rs-lz 不支持**齐次变参** `def f(..: int)` —— 形参发成 `args: i64`（应为 `&[i64]`）、调用点不打包（应为 `f(&[1i64, 2i64])`）⇒ E0061/E0277/E0608。
 - detail: DEMO/01_basics/functions_advanced.lz（`sum_all(..: int)`、`first_of(..: int)`）。打包编码表 `@packV`/`@packT` 只在变参形参 IR 类型为 `IrType.Tuple` 时登记；`..: int` 的 IR 类型是非 Tuple 的具体类型 ⇒ 无登记 ⇒ `pack_kind` 为空 ⇒ 形参退化为 `i64`。原生 decl_gen.rs 对同质变参发 `args: &[i64]`、调用点 `f(&[...])`。
@@ -4094,3 +4097,14 @@ commit：3f8512e（重映射自 未记）
 ## BUG-550 [2026-12-08T19:12:57Z] [high] OPEN
 - summary: [run回归] CY run_full_regression: test_string_ops.lz 与 test_types.lz 的 assert (n is None) 失败（Option/None 运行时语义偏差）
 - detail: CY 子编译器 run_full_regression 测试失败。两个样例 test_string_ops.lz 与 test_types.lz 的 run 回归均因 `assert (n is None)` 抛出 AssertionError 而失败（退出码 1），其余 transpile_full_regression 与 macro_expansion_smoke 全绿。失败点在 run 层（纯 Python 降级运行），断言 `n is None` 不成立，说明 Option/None 模型在这两个样例的运行时语义有偏差，疑似 M1.3 Option/None 下沉（裸 None 哨兵 + `is None` 比较）在这两个样例的生成形态上存在遗漏。报错位置：CY/testsrc/cli.rs:163。
+
+- **FIXED(2026-12-15T10:40:00+08:00)**: 收口方式为**统一 None 判定口径**，而非逐点补 `is None`。`src/ir/codegen_cython.rs` prelude 新增 `_lz_none(o) = o is None or isinstance(o, _LzNoneCls)`（裸 None 与 `_LZNONE` 垫片单例都算「没有值」），并把全部 `is None` 发射点统一改走该口径：`is_none`/`is_some` 方法族、`Option.None` 模式、`__lz_expect`、`_lz_isnone`/`_lz_issome`、`_lz_dbg`。根因：LZ `None` 字面量生成 `_LZNONE` 单例，而旧发射用 Python 原生 `x is None`，对单例恒假 ⇒ `assert (n is None)` 失败。
+- verify: CY `cargo test` 3/3（transpile 54/54、run 54/54）；主编译器 `cython_backend` 59/0（两处断言随新形态更新：`__lz_expect` 改 `not _lz_none(v)`、Option 比较改 `_lz_none(o)`）。
+- note: 本条为 `_lz_none` 在途改动（会话接手时工作区已有未提交实现），本轮补齐测试断言并完成全量验证后入库（commit 484fdd9）。
+
+## BUG-551 [2026-12-15T10:20:00+08:00] [low] FIXED
+- summary: rs-lz 车道 f-string **未绑定裸标识符插值**的占位符为 `{}`，原生车道为 `{:?}`，两车道产物文本不一致（`format!("hello {}", "")` vs `format!("hello {:?}", "")`）。
+- detail: `tests/rs_lz_families.rs::g8_fstring_unbound_raise_slice_yield` 断言面要求与原生同形（`format!("hello {:?}", "")`）。两形态对空串运行结果等价（故 `assert_ok` 仍通过），属**静默文本分叉**。
+- fix: `src/ir/lz_codegen_lib.lz` `gen_fstring` 的未绑定分支把占位符下沉到各分支：未绑定 → `{:?}` + 实参 `""`；已绑定 → `{}` + `__lz_fmt(..)`（保持 BUG-536 的 Debug 渲染去引号口径）。
+- verify: `--emit=rs-lz` 产物为 `format!("hello {:?}", "")`；`rs_lz_families` 22/0（原 21/1）。
+- reported_by: iter-22:00「下一步」② 项
